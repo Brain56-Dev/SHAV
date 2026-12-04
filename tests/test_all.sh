@@ -1,0 +1,184 @@
+#!/bin/sh
+# tests/test_all.sh — тест-сьют shav 3.0.0: ed25519, ClamAV, ядро базы (дельты),
+# selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
+set -eu
+cd "$(dirname "$0")/.."
+fail() { echo "FAIL: $*" >&2; exit 1; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/shav-tests.XXXXXX")
+trap 'rm -rf "$T"' EXIT INT TERM
+
+echo "== 1. Ed25519: вектор RFC 8032 и перекрёстная проверка"
+python3 tests/test_ed25519.py | tail -1
+
+echo "== 2. Ed25519 CLI: keygen -> sign -> verify -> порча"
+printf 'payload-shav-3.0.0' > "$T/m"
+python3 lib/ed25519.py keygen "$T/sk" "$T/pk"
+python3 lib/ed25519.py sign "$T/m" "$T/sk" "$T/m.sig"
+[ "$(python3 lib/ed25519.py verify "$T/m" "$T/m.sig" "$(cat "$T/pk")")" = OK ] || fail "верная подпись отвергнута"
+printf 'x' >> "$T/m"
+if python3 lib/ed25519.py verify "$T/m" "$T/m.sig" "$(cat "$T/pk")" >/dev/null 2>&1; then
+  fail "испорченная подпись прошла"
+fi
+
+echo "== 3. ClamAV -> shav"
+OUT=$(python3 lib/clamav2shav.py tests/fixtures/sample.hsb tests/fixtures/sample.hdb tests/fixtures/sample.ndb)
+printf '%s\n' "$OUT" | grep -q '^H|275a021bbfb6489e' || fail "hsb: нет sha256"
+printf '%s\n' "$OUT" | grep -q '^R|clean-test-string|Clam.Test.Printable|' || fail "ndb: нет печатной сигнатуры"
+[ "$(printf '%s\n' "$OUT" | grep -c '^[HRF]')" = 3 ] || fail "ожидали 3 записи"
+
+echo "== 4. Сборка обоих ядер"
+[ -x bin/shav-db ] || bash build.sh >/dev/null
+[ -x bin/shav-scan ] || echo "!! bin/shav-scan нет (нет rustc) — скан пойдёт через Python-ядро" >&2
+
+echo "== 5. Ядро базы: selftest/verify/дельта/dedup"
+bin/shav-db selftest | grep -q 'RESULT.OK' || fail "selftest shav-db"
+bin/shav-db verify db/signatures.db >/dev/null || fail "verify чистой базы"
+cp db/signatures.db "$T/old.db"
+grep -v 'Shav-Demo-Threat' "$T/old.db" > "$T/new.db"
+printf 'R|delta-test-payload|Delta-Test|low\n' >> "$T/new.db"
+bin/shav-db delta "$T/old.db" "$T/new.db" "$T/d"
+grep -q -- '-H|8e0077dd' "$T/d" || fail "дельта: нет удаления"
+grep -q '^+R|delta-test-payload|Delta-Test|low' "$T/d" || fail "дельта: нет добавления"
+bin/shav-db apply "$T/old.db" "$T/d" "$T/merged.db"
+[ "$(grep '^[HRF]' "$T/merged.db" | sort)" = "$(grep '^[HRF]' "$T/new.db" | sort)" ] || fail "дельта: состав не совпал"
+printf 'R|a|One|low\nR|a|One|low\nR|b|Two|high\n' > "$T/dup.db"
+bin/shav-db dedup "$T/dup.db" "$T/ded.db" | grep -q 'removed=1' || fail "dedup"
+
+echo "== 6. Ядро скана: selftest"
+if [ -x bin/shav-scan ]; then
+  bin/shav-scan selftest --db db/signatures.db | grep -q 'RESULT.OK' || fail "selftest shav-scan"
+else
+  echo "   (bin/shav-scan не собран — selftest Rust пропущен)"
+fi
+
+echo "== 7. Связка: скан --json и карантин"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$T/e.txt"
+export SHAV_CONF="$T/shav.conf" SHAV_DB="$T/db" SHAV_STATE="$T/st"
+mkdir -p "$T/db" "$T/st"
+rc=0; ./shav scan "$T/e.txt" --json > "$T/scan.json" || rc=$?
+[ "$rc" = 1 ] || fail "скан: код $rc, ждали 1 (находка)"
+python3 - "$T/scan.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["threats"] >= 1, d
+assert d["findings"], d
+print("скан --json: %d угроз, ядро %s" % (d["threats"], d["core"]))
+PY
+rc=0; ./shav scan "$T/e.txt" --json --quarantine > "$T/scanq.json" || rc=$?
+[ "$rc" = 1 ] || fail "скан с карантином: код $rc"
+python3 - "$T/scanq.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["quarantined"] >= 1, d
+print("карантин через связку: %d" % d["quarantined"])
+PY
+./shav quarantine list | grep -q QITEM || fail "quarantine list"
+QID=$(./shav quarantine list | awk -F'\t' '$1=="QITEM"{print $2; exit}')
+[ -n "$QID" ] || fail "пустой id карантина"
+./shav quarantine restore "$QID" >/dev/null || fail "quarantine restore"
+[ -e "$T/e.txt" ] || fail "файл не вернулся из карантина"
+echo "== 8. Ядро Python: selftest и скан на py (SHAV_ENGINE=py)"
+command -v python3 >/dev/null 2>&1 || fail "нет python3 для core-py"
+bin/shav-core-py version | grep -q 'shav-core-py' || fail "version core-py"
+bin/shav-core-py selftest --db db/signatures.db | grep -q 'RESULT.OK' || fail "selftest core-py"
+[ -e "$T/e.txt" ] || printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$T/e.txt"
+rc=0; SHAV_ENGINE=py ./shav scan "$T/e.txt" --json > "$T/scanpy.json" || rc=$?
+[ "$rc" = 1 ] || fail "скан на py-ядре: код $rc"
+python3 - "$T/scanpy.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["threats"] >= 1 and d["core"] == "py", d
+print("скан на py-ядре: %d угроз, core=%s" % (d["threats"], d["core"]))
+PY
+
+echo "== 9. Сеть через ядро Python: зеркало + sha256 с сервера"
+mkdir "$T/srv" && cp db/signatures.db "$T/srv/"
+(cd "$T/srv" && sha256sum signatures.db > signatures.db.sha256)
+python3 -m http.server 8931 --directory "$T/srv" >/dev/null 2>&1 &
+SRV=$!
+sleep 1
+{
+  echo 'db_update_url=http://127.0.0.1:9/dead.db'
+  echo 'db_update_mirrors=http://127.0.0.1:8931/signatures.db'
+} >> "$SHAV_CONF"
+./shav db update > "$T/upd.log" 2>&1 || { cat "$T/upd.log"; fail "db update через py-ядро"; }
+grep -q 'база обновлена' "$T/upd.log" || { cat "$T/upd.log"; fail "нет сообщения об обновлении"; }
+grep -q 'база взята с зеркала' "$T/upd.log" || fail "зеркало не использовано"
+kill "$SRV" 2>/dev/null || :
+
+echo "== 10. Конструктор ядер (forge): py/rs/cpp"
+FRG="$T/forge"; mkdir -p "$FRG"
+python3 tools/coreforge.py --lang py --name demof \
+  --modules hash_scan,regex_content,progress,selftest,entropy,dbl_ext \
+  --out "$FRG/demof.py" --build --test || fail "forge py"
+python3 tools/coreforge.py --lang py --name minif --modules hash_scan \
+  --out "$FRG/minif.py" --build || fail "forge py-min"
+"$FRG/minif.py" check --db db/signatures.db "$T/e.txt" | grep -q '^THREAT' || fail "forge py-min: нет детекта"
+if command -v rustc >/dev/null 2>&1; then
+  python3 tools/coreforge.py --lang rs --name demof --modules hash_scan,regex_content \
+    --out "$FRG/demof.rs" --build --test || fail "forge rs"
+else
+  echo "   (rustc нет — forge rs пропущен)"
+fi
+if command -v g++ >/dev/null 2>&1; then
+  python3 tools/coreforge.py --lang cpp --name demof --modules hash_scan,regex_content \
+    --out "$FRG/demof.cpp" --build --test || fail "forge cpp"
+else
+  echo "   (g++ нет — forge cpp пропущен)"
+fi
+
+echo "== 11. Флагманское py-ядро: эвристики"
+python3 -c 'import os; open("/tmp/shav-rnd28","wb").write(os.urandom(200_000))'
+bin/shav-core-py check --db db/signatures.db --heur entropy /tmp/shav-rnd28 2>/dev/null | grep -q 'Heuristic' || fail "эвристика энтропии"
+python3 - <<'PYZ'
+import zipfile
+with zipfile.ZipFile("/tmp/shav-evil28.zip", "w") as z:
+    z.writestr("inner/e.com", "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+PYZ
+bin/shav-core-py check --db db/signatures.db --heur zip /tmp/shav-evil28.zip 2>/dev/null | grep -q 'zip://' || fail "скан ZIP"
+head -c 8192 /dev/zero | tr '\0' 'a' > "$T/photo.jpg.exe"
+bin/shav-core-py check --db db/signatures.db --heur dbl "$T/photo.jpg.exe" 2>/dev/null | grep -q 'Double-Ext' || fail "двойное расширение"
+bin/shav-core-py selftest --db db/signatures.db | grep -q 'RESULT.OK' || fail "selftest py"
+
+echo "== 12. Ядро по умолчанию: engine_default"
+grep -E '^engine_default=' conf/shav.conf | grep -q '=py' || fail "conf: engine_default=py"
+core=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["core"])' < <(./shav scan "$T/e.txt" --json 2>/dev/null) || true)
+echo "   дефолт (py): ядро $core"
+core=$(./shav scan "$T/e.txt" --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["core"])')
+[ "$core" = "py" ] || fail "дефолтное ядро не py ($core)"
+sed -i "s|^engine_default=.*|engine_default=custom:$FRG/minif.py|" "$T/shav.conf"
+core=$(./shav scan "$T/e.txt" --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["core"])')
+[ "$core" = "forge" ] || fail "custom-ядро не подхватило связку ($core)"
+echo "   custom: связка работает на сконструированном ядре"
+
+
+echo "== 13. TUI 3.0: реестр действий и smoke в pty"
+N=$(python3 tui/shav_tui.py --count-actions)
+echo "действий в реестре: $N"
+[ "$N" -ge 300 ] || { echo "реестр < 300"; exit 1; }
+OUT=$(python3 - <<'PYEOF2'
+import os, pty, sys
+os.environ["TERM"] = "xterm-256color"
+st = pty.spawn([sys.executable, "tui/shav_tui.py", "--smoke"])
+sys.exit(os.waitstatus_to_exitcode(st))
+PYEOF2
+) || { echo "smoke упал"; echo "$OUT" | tail -8; exit 1; }
+echo "$OUT" | grep -q "SMOKE OK" || { echo "нет SMOKE OK"; echo "$OUT" | tail -8; exit 1; }
+echo "$OUT" | grep "SMOKE OK"
+echo "TUI smoke ok"
+
+echo "== 14. GUI GTK3: окно и восемь экранов"
+if python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' 2>/dev/null \
+   && command -v xvfb-run >/dev/null 2>&1; then
+  mkdir -p "$T/gui-home"
+  HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x900x24" \
+    python3 gui/shav_gui.py --smoke --shots "$T/gui" >/dev/null 2>&1 || fail "GUI smoke"
+  for s in dashboard scan threats quarantine database log settings about; do
+    [ -f "$T/gui/$s.png" ] || fail "GUI: нет скриншота $s.png"
+  done
+  echo "GUI smoke ok (8 экранов)"
+else
+  echo "!! GUI-тест пропущен (нет python3-gi/Gtk3 или xvfb-run)"
+fi
+
+echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

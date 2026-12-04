@@ -1,0 +1,7 @@
+[Unit]
+Description=shav — обновление базы сигнатур
+
+[Service]
+Type=oneshot
+ExecStart=__BIN__ db update
+Nice=10

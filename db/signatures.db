@@ -1,0 +1,17 @@
+# shav — база сигнатур
+# Формат (разделитель '|'):
+#   H|<sha256-hex64>|Имя|severity
+#   R|<ERE по содержимому>|Имя|severity
+#   F|<ERE по имени файла>|Имя|severity
+# severity: low | medium | high | critical
+
+# --- тестовые (EICAR — стандартный тест антивирусов; демо-угроза для selftest) ---
+H|275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f|EICAR-Test-File|high
+R|[E]ICAR-STANDARD-ANTIVIRUS-TEST-FILE|EICAR-Test-String|high
+H|8e0077dd7056a020afc5ad78039b4000a8b08660ac24833bfca7d4bfafe00cf9|Shav-Demo-Threat|medium
+
+# --- демонстрационные сигнатуры (веб-шеллы и опасные паттерны) ---
+R|<\?php[[:space:]]*(eval|assert|system|passthru|shell_exec)[[:space:]]*\(|PHP-Webshell.Generic|high
+R|(curl|wget)[[:space:]][^|]*\|[[:space:]]*(ba|z|da)?sh([[:space:]]|$)|Pipe-Shell-Download|high
+R|powershell[[:space:]]+-(enc|e[[:space:]])|PS-EncodedCommand|medium
+F|^(wp-conf[a-z]{2}|xmlrpc\.cache)\.php$|Webshell-Filename|medium

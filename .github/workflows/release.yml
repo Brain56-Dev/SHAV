@@ -1,0 +1,22 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка и самотест
+        run: |
+          bash build.sh
+          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st ./shav selftest
+      - name: Каталог релиза
+        env:
+          SHAV_BASE_URL: https://github.com/${{ github.repository }}/releases/latest/download
+        run: sh tools/mkrelease.sh dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

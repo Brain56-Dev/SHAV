@@ -1,0 +1,83 @@
+# Структура проекта shav (3.0.0)
+
+shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
+сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
+базу, sh связывает всё вместе.** Интерфейсы — TUI (curses) и GUI (GTK3).
+
+```
+shav/
+├── shav                  пускач и связка (POSIX sh): CLI-диспетчер, отчёты
+│                         (report.awk → JSON/jsonl/порог), карантин, события
+│                         плагинов, уведомления, update-check, doctor, gui/tui
+├── shav-tui, shav-gui    короткие пускачи интерфейсов
+├── lib/
+│   ├── quarantine.sh     карантин: QMOV/manifest.db/restore/purge (sh-связка)
+│   ├── report.awk        вывод ядра скана → JSON / jsonl / порог --fail-on
+│   ├── ed25519.py        подпись и проверка базы (RFC 8032, только stdlib)
+│   └── clamav2shav.py    импорт баз ClamAV (.hsb/.hdb/.ndb/.nsb)
+├── core-py/shav-core-py  ядро Python → bin/shav-core-py (скан по умолчанию, сеть)
+├── core-rs/src/main.rs   ядро Rust → bin/shav-scan (быстрый скан)
+├── core-cpp/core.cpp     ядро базы C++17 → bin/shav-db
+├── tui/shav_tui.py       русский TUI (curses, только stdlib)
+├── gui/shav_gui.py       GTK3 GUI (PyGObject; вызывает CLI shav)
+├── tools/coreforge.py    Конструктор ядер (py/rs/cpp, 13 модулей)
+├── plugins/              хуки shav_on (исполняет связка, не ядра)
+├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
+├── tests/ tools/         тест-сьют (13 секций + GUI), mkrelease.sh
+├── .github/workflows/    CI: тесты → публикация релиза
+└── docs/STRUCTURE.md     этот документ
+```
+
+## Роли ядер
+
+**bin/shav-core-py (Python 3, stdlib)** — ядро по умолчанию
+(`engine_default=py`): обход ФС, sha256, regex по содержимому и имени,
+эвристики `entropy/elf/zip/tar/dbl`, sqlite-кэш вердиктов. Единственный
+сетевой узел: `net update` (основной URL + зеркала, sha256, Ed25519, дельты,
+`.bak`) и `net check` (манифест релиза). Команды: `scan`, `check`, `selftest`,
+`version`, `net update|check`. Протокол: `DB / THREAT / SKIP / PROG / DONE / ERR`,
+коды 0/1/2, в `DONE` — `core=py`.
+
+**bin/shav-scan (Rust)** — быстрый альтернативный сканер: обход ФС, sha256,
+собственная Pike VM для regex, прогресс. Команды: `scan`, `check`, `selftest`,
+`version`; протокол тот же, `core=rs`. Включается `SHAV_ENGINE=rs` или
+`engine_default=rs`; карантином, сетью и плагинами не занимается.
+
+**bin/shav-db (C++17)** — единственный инструмент базы: `verify` (формат, hex64,
+severity, повторы), `stats`, `delta` (+/- строки), `apply`, `dedup`, `selftest`,
+`version`. Сканом не занимается; строку базы разбирает справа, чтобы `|` внутри
+regex не ломал поля.
+
+**shav (POSIX sh)** — связка: CLI, отчёты, карантин, плагины, уведомления.
+Сеть с 2.7.0 не держит — делегирует Python-ядру.
+
+## Интерфейсы
+
+- **TUI** `tui/shav_tui.py` — 18 экранов, реестр 353 действий, 8 тем, палитра
+  `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Запуск `shav-tui` / `shav tui`.
+- **GUI** `gui/shav_gui.py` — GTK3 + PyGObject, 8 экранов: Сводка, Скан,
+  Угрозы, Карантин, База, Журнал, Настройки, О программе. Светлая тема, карточки,
+  таблицы с поиском, подтверждения опасных действий. Бэкенд — только CLI
+  `shav`, своей логики скана/карантина нет. Запуск `shav-gui` / `shav gui`;
+  зависимости: `python-gobject`, `gtk3` (Debian: `python3-gi`,
+  `gir1.2-gtk-3.0`). Скриншот-режим: `--smoke --shots DIR` под Xvfb с
+  `GDK_BACKEND=x11`.
+
+## Потоки данных
+
+- **Скан**: `shav scan` → `scan_core` (py по умолчанию, rs при
+  `SHAV_ENGINE=rs`) → `THREAT/PROG/DONE` в буфер → связка: события
+  `scan_file`/`on_detect`/`post_scan` плагинам, `--quarantine` →
+  `quarantine_add` (QMOV в буфер) → `report.awk` (человек/JSON/jsonl) →
+  уведомление → код 0/1/3.
+- **База**: `shav db verify|stats|delta|dedup` → `shav-db`; `shav db update`
+  (сеть, sha256, Ed25519, зеркала) → Python-ядро → замена файла или
+  `shav-db apply` дельты; откат из `.bak` при сбое.
+- **Плагины**: связка грузит `plugins/*.sh` (или `SHAV_NO_PLUGINS=1`), события
+  `init`, `scan_file`, `on_detect`, `post_scan`; находка плагина — через
+  `shav_detect` (строка THREAT в отчёт).
+- **GUI/TUI**: читают `stats --json`, журнал и базу; действия (скан, карантин,
+  настройки, обновление) выполняют через пускач.
+
+Собрать: `bash build.sh` (нужны g++ и, для Rust-ядра, rustc).
+Установить: `./install.sh --with-timer`. Тесты: `tests/test_all.sh`.

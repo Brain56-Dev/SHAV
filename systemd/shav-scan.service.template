@@ -1,0 +1,8 @@
+[Unit]
+Description=shav — антивирусное сканирование домашнего каталога
+
+[Service]
+Type=oneshot
+ExecStart=__BIN__ scan %h
+Nice=10
+IOSchedulingClass=idle

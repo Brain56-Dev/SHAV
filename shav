@@ -1,0 +1,691 @@
+#!/bin/sh
+# shav 3.0.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
+#       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
+#       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
+# Пути: SHAV_CONF ~/.config/shav/shav.conf · SHAV_DB ~/.local/share/shav/db ·
+#       SHAV_STATE ~/.local/state/shav (карантин, журналы).
+set -eu
+
+VERSION="3.0.0"
+
+# --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
+SELF=$0
+case $SELF in
+  */*) ;;
+  *) SELF=$(command -v -- "$SELF" 2>/dev/null || printf '%s' "$SELF") ;;
+esac
+while [ -L "$SELF" ]; do
+  link=$(readlink -- "$SELF")
+  case $link in /*) SELF=$link ;; *) SELF=$(dirname -- "$SELF")/$link ;; esac
+done
+DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+
+APP=""
+for cand in \
+  ${SHAV_HOME:+"$SHAV_HOME"} \
+  "$DIR/../lib/shav" \
+  "$DIR"
+do
+  [ -n "$cand" ] || continue
+  if [ -d "$cand" ] && { [ -d "$cand/bin" ] || [ -f "$cand/conf/shav.conf" ]; }; then
+    APP=$(CDPATH= cd -- "$cand" && pwd)
+    break
+  fi
+done
+[ -n "$APP" ] || { echo "shav: не найден каталог комплекта (bin/ или conf/)" >&2; exit 2; }
+
+# --- пользовательские пути
+SHAV_CONF=${SHAV_CONF:-$HOME/.config/shav/shav.conf}
+SHAV_DB=${SHAV_DB:-$HOME/.local/share/shav/db}
+SHAV_STATE=${SHAV_STATE:-$HOME/.local/state/shav}
+export SHAV_CONF SHAV_DB SHAV_STATE
+DBFILE="$SHAV_DB/signatures.db"
+
+# --- первый запуск: сеем конфиг и базу, существующее не трогаем
+mkdir -p -- "$(dirname -- "$SHAV_CONF")" "$SHAV_DB" "$SHAV_STATE/quarantine" "$SHAV_STATE/logs" 2>/dev/null || :
+if [ ! -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
+  cp -- "$APP/conf/shav.conf" "$SHAV_CONF"
+fi
+if [ ! -f "$DBFILE" ]; then
+  for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do
+    if [ -r "$seed" ]; then cp -- "$seed" "$DBFILE"; break; fi
+  done
+fi
+
+py_core() {
+  command -v "${PYTHON:-python3}" >/dev/null 2>&1 || return 1
+  [ -x "$APP/bin/shav-core-py" ] || return 1
+  printf '%s\n' "$APP/bin/shav-core-py"
+}
+
+scan_core() {
+  # Ядро скана (3.0.0): SHAV_ENGINE форсирует (rs|py|custom:/путь);
+  # иначе engine_default из conf: py | rs | custom:/путь (ядро Конструктора);
+  # нет ключа/ядра — Python-ядро (флагман), за ним Rust.
+  case ${SHAV_ENGINE:-} in
+    rs) _want=rs ;;
+    py) _want=py ;;
+    custom:*) _want=$SHAV_ENGINE ;;
+    '') _want=$(conf_get engine_default py) ;;
+    *)  _want=$SHAV_ENGINE ;;
+  esac
+  case $_want in
+    rs) for c in ${SHAV_SCAN:+"$SHAV_SCAN"} "$APP/bin/shav-scan"; do
+          [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+        done
+        py_core ;;
+    custom:*) _p=${_want#custom:}
+        if [ -x "$_p" ]; then printf '%s\n' "$_p"; return 0; fi
+        echo "shav: engine_default недоступен ($_p) — беру py" >&2
+        py_core ;;
+    *)  if py_core; then return 0; fi
+        for c in ${SHAV_SCAN:+"$SHAV_SCAN"} "$APP/bin/shav-scan"; do
+          [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+        done
+        return 1 ;;
+  esac
+}
+db_tool() {
+  for c in ${SHAV_DBTOOL:+"$SHAV_DBTOOL"} "$APP/bin/shav-db"; do
+    [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
+}
+
+# --- связующая логика: карантин и плагины (ядрам не свойственны) ---
+QU_DIR="$SHAV_STATE/quarantine"
+. "$APP/lib/quarantine.sh" || exit 1
+
+SHAV_HOOKS=""; SHAV_PLUGIN_COUNT=0
+shav_on() { SHAV_HOOKS="$SHAV_HOOKS$1|$2
+"; }
+shav_emit() {
+  _ev=$1; shift
+  [ -n "$SHAV_HOOKS" ] || return 0
+  printf '%s' "$SHAV_HOOKS" | while IFS='|' read -r _he _hf; do
+    [ "$_he" = "$_ev" ] || continue
+    "$_hf" "$@" || :
+  done
+  return 0
+}
+shav_detect() { # плагин добавляет находку: <путь> <Имя> <severity> <тип> <детали>
+  [ -n "${SHAV_EXTRA_OUT:-}" ] && printf 'THREAT\t%s\t%s\t%s\t%s\t%s\n' "$@" >> "$SHAV_EXTRA_OUT"
+  return 0
+}
+shav_load_plugins() {
+  [ "${SHAV_NO_PLUGINS:-}" = 1 ] && return 0
+  for _pf in "$APP"/plugins/*.sh; do
+    [ -f "$_pf" ] || continue
+    # shellcheck disable=SC1090
+    . "$_pf"
+    SHAV_PLUGIN_COUNT=$((SHAV_PLUGIN_COUNT+1))
+  done
+  return 0
+}
+shav_load_plugins
+shav_emit init
+
+die() { echo "shav: $*" >&2; exit 2; }
+
+conf_get() {  # $1 — ключ, $2 — дефолт: связка читает conf без внешних утилит
+  _v=""
+  [ -r "$SHAV_CONF" ] && _v=$(grep -E "^$1=" -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  printf '%s' "${_v:-$2}"
+}
+
+usage() {
+  cat <<USAGE
+shav $VERSION — антивирус: скан (Python по умолчанию, Rust быстрый) + база (C++) + сеть (Python) + sh-связка
+
+  shav scan <путь>... [--quarantine] [--progress]   сканировать (можно несколько путей)
+  shav scan <путь> --json [--fail-on SEV]           отчёт JSON, код 3 при находке >= SEV
+  shav check <файл>                                 проверить один файл
+  shav db info | add-hash | add-sig | add-name | update [--delta] | verify | rollback | stats
+  shav db delta <старая> <новая>                    дельта двух баз (+/- строки)
+  shav db keygen [priv] [pub]                       ключи Ed25519 для подписи базы
+  shav db sign <база> [priv]                        подписать базу (.sig рядом)
+  shav import-clamav <файлы...> [--severity S] [--merge]  импорт баз ClamAV
+  shav quarantine list | restore <id> | purge
+  shav stats [--json]                               сводка: база, карантин, журнал сканов
+  shav conf list | get <ключ> | set <ключ=значение>
+  shav update-check [--json]                        сверить версию с сервером релизов
+  shav forge — Конструктор: своё ядро (py/rs/cpp, модули)
+  shav selftest                                     самопроверка всех ядер
+  shav doctor                                       диагностика окружения
+  shav tui                                          консольный интерфейс
+  shav gui                                          графический интерфейс (GTK3)
+  shav version
+
+Окружение: SHAV_SCAN, SHAV_DBTOOL (пути к ядрам), SHAV_ENGINE=rs|py|custom:/путь,
+SHAV_CONF, SHAV_DB (каталог), SHAV_STATE.
+USAGE
+}
+
+# --- база без ядра: добавление сигнатур и обновление
+sh_db_add() {
+  t=$1; shift
+  val=${1:-}; name=${2:-}; sev=${3:-medium}
+  [ -n "$val" ] && [ -n "$name" ] || die "db add: нужно значение (или файл) и имя сигнатуры"
+  if [ "$t" = H ] && [ -f "$val" ]; then
+    val=$(sha256sum -- "$val" 2>/dev/null | cut -d' ' -f1) || die "не посчитан sha256: $val"
+  fi
+  case $t in
+    H) printf '%s' "$val" | grep -Eq '^[0-9a-fA-F]{64}$' || die "нужен файл или hex64, получено: $val" ;;
+    R|F) [ -n "$val" ] || die "пустой паттерн" ;;
+    *) die "внутренняя ошибка: тип $t" ;;
+  esac
+  case $sev in low|medium|high|critical) ;; *) die "severity: low|medium|high|critical" ;; esac
+  line="$t|$val|$name|$sev"
+  if [ -f "$DBFILE" ] && grep -Fxq -- "$line" "$DBFILE"; then
+    echo "DBSKIP	$name"
+    return 0
+  fi
+  printf '%s\n' "$line" >> "$DBFILE"
+  echo "DBADD	$name"
+}
+
+sh_db_update() { # сеть делает ядро Python (bin/shav-core-py net update)
+  _pyc="$APP/bin/shav-core-py"
+  command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "для обновления базы нужен python3"
+  [ -f "$_pyc" ] || die "нет $_pyc — переустанови shav"
+  url=$(grep -E '^db_update_url=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  [ -n "$url" ] || die "обновление выключено — задай db_update_url в $SHAV_CONF"
+  _mode=full
+  for _a in "$@"; do case $_a in --delta) _mode=delta ;; esac; done
+  _mir=$(grep -E '^db_update_mirrors=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  _want=$(grep -E '^db_update_sha256=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2- | tr 'A-F' 'a-f')
+  _pk=$(grep -E '^db_update_pubkey=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  set -- --url "$url" --db "$DBFILE" --mode "$_mode" --ed25519 "$APP/lib/ed25519.py" --conf "$SHAV_CONF"
+  [ -n "$_mir" ] && set -- "$@" --mirrors "$_mir"
+  [ -n "$_want" ] && set -- "$@" --want "$_want"
+  [ -n "$_pk" ] && set -- "$@" --pubkey "$_pk"
+  "${PYTHON:-python3}" "$_pyc" net update "$@"
+}
+
+doctor() {
+  if [ -t 1 ]; then
+    G=$(printf '\033[1;32m'); R=$(printf '\033[1;31m'); Y=$(printf '\033[1;33m'); N=$(printf '\033[0m')
+  else G=; R=; Y=; N=; fi
+  ok()   { printf '%s[ок]%s %s\n' "$G" "$N" "$1"; }
+  bad()  { printf '%s[!!]%s %s\n' "$R" "$N" "$1"; }
+  warn() { printf '%s[~~]%s %s\n' "$Y" "$N" "$1"; }
+
+  echo "shav $VERSION — диагностика"
+  if sc=$(scan_core); then
+    ok "ядро скана: $(basename -- "$sc") ($("$sc" version 2>/dev/null | head -1))"
+  else
+    bad "нет ядер скана (bin/shav-scan и bin/shav-core-py) — bash build.sh или python3"
+  fi
+  if dt=$(db_tool); then
+    ok "ядро базы: $(basename -- "$dt") ($("$dt" version 2>/dev/null | head -1))"
+  else
+    bad "ядро базы не собрано (bin/shav-db) — bash build.sh"
+  fi
+  if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -x "$APP/bin/shav-core-py" ]; then
+    ok "ядро Python: $("$APP/bin/shav-core-py" version 2>/dev/null | head -1) (скан по умолчанию, сеть)"
+  else
+    warn "ядро Python недоступно (нужен python3 + bin/shav-core-py) — скан по умолчанию и сеть не работают"
+  fi
+  if [ -r "$DBFILE" ]; then
+    n=$(grep -vc -E '^#|^$' -- "$DBFILE" || :)
+    ok "база: $DBFILE (сигнатур: $n)"
+  else
+    bad "база не найдена: $DBFILE"
+  fi
+  if [ -r "$SHAV_CONF" ]; then ok "конфиг: $SHAV_CONF"; else warn "конфига нет — работают умолчания"; fi
+  if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -f "$APP/tui/shav_tui.py" ]; then
+    ok "TUI: shav tui"
+  else
+    warn "TUI недоступен (нужен python3 + tui/shav_tui.py)"
+  fi
+  if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -f "$APP/gui/shav_gui.py" ] \
+     && "${PYTHON:-python3}" -c 'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null; then
+    ok "GUI: shav gui (GTK3)"
+  else
+    warn "GUI недоступен (нужны python3-gi/gir1.2-gtk-3.0 и gui/shav_gui.py)"
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    if systemctl --user is-enabled shav-scan.timer >/dev/null 2>&1; then
+      ok "таймер shav-scan включён ($(systemctl --user is-active shav-scan.timer 2>/dev/null || echo '?'))"
+    else
+      warn "таймер не включён: systemctl --user enable --now shav-scan.timer"
+    fi
+  else
+    warn "systemctl не найден — еженедельные автосканы недоступны"
+  fi
+  echo "карантин: $SHAV_STATE/quarantine"
+  echo "журналы:  $SHAV_STATE/logs"
+}
+
+sh_db_verify() {
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
+  _vf=$(mktemp "${TMPDIR:-/tmp}/shav-verify.XXXXXX")
+  _rc=0
+  "$_dbt" verify "$DBFILE" > "$_vf" || _rc=1
+  while IFS= read -r _l; do
+    case $_l in
+      'E|'*) _rest=${_l#E|}; _n=${_rest%%|*}; _m=${_rest#*|}; echo "[!!] строка $_n: $_m" ;;
+    esac
+  done < "$_vf"
+  _s=$(grep '^total=' "$_vf" | head -1)
+  _n=0; _h=0; _r=0; _f=0; _e=0
+  for _kv in $_s; do
+    _k=${_kv%%=*}; _v=${_kv#*=}
+    case $_k in
+      total) _n=$_v ;; hash) _h=$_v ;; regex) _r=$_v ;; name) _f=$_v ;; errors) _e=$_v ;;
+    esac
+  done
+  echo "[*] записей: $_n (хэшей $_h, regex $_r, имён $_f), ошибок: $_e"
+  rm -f -- "$_vf"
+  if [ "$_rc" = 0 ] && [ "$_e" -eq 0 ]; then return 0; fi
+  return 1
+}
+
+sh_db_info() {
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  _c=$(sh_db_count)
+  echo "[*] база: $DBFILE; записей: ${_c%% *}"
+}
+
+sh_db_dedup() {
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
+  _t=$(mktemp "${TMPDIR:-/tmp}/shav-dedup.XXXXXX")
+  "$_dbt" dedup "$DBFILE" "$_t" || { rm -f -- "$_t"; die "dedup не удался"; }
+  mv -- "$_t" "$DBFILE"
+}
+
+sh_db_rollback() {
+  [ -f "$DBFILE.bak" ] || die "резервной копии нет: $DBFILE.bak"
+  cp -- "$DBFILE" "$DBFILE.broken" 2>/dev/null || :
+  cp -- "$DBFILE.bak" "$DBFILE" && echo "база откатена из $DBFILE.bak (сбойная сохранена как .broken)"
+}
+
+# ---------------------------------------------------------------- 3.0.0: подписи, дельты, зеркала, уведомления
+sh_db_delta() { # delta <старая> <новая> — строки "-..." и "+..." (строит ядро базы)
+  [ $# -eq 2 ] || die "db delta: нужно две базы: старая новая"
+  [ -r "$1" ] || die "не читается: $1"
+  [ -r "$2" ] || die "не читается: $2"
+  _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
+  "$_dbt" delta "$1" "$2" -
+}
+
+sh_db_keygen() { # keygen [priv] [pub] — пара ключей Ed25519 для подписи базы
+  _pr=${1:-"$HOME/.config/shav/db_sign.key"}; _pu=${2:-"$_pr.pub"}
+  mkdir -p -- "$(dirname -- "$_pr")" 2>/dev/null || :
+  python3 "$APP/lib/ed25519.py" keygen "$_pr" "$_pu" \
+    && echo "ключи готовы: $_pr (приватный, chmod 600) и $_pu (публичный -> db_update_pubkey в конфиг)"
+}
+
+sh_db_sign() { # sign <база> [priv] — пишет <база>.sig
+  [ -r "${1:-}" ] || die "db sign: база не читается: ${1:-}"
+  _pr=${2:-"$HOME/.config/shav/db_sign.key"}
+  [ -r "$_pr" ] || die "db sign: нет приватного ключа $_pr (создай: shav db keygen)"
+  python3 "$APP/lib/ed25519.py" sign "$1" "$_pr" && echo "подпись готова: $1.sig"
+}
+
+sh_import_clamav() {
+  command -v python3 >/dev/null 2>&1 || die "import-clamav: нужен python3"
+  [ -f "$APP/lib/clamav2shav.py" ] || die "нет $APP/lib/clamav2shav.py"
+  python3 "$APP/lib/clamav2shav.py" "$@"
+}
+
+sh_notify() { # $1 — угроз, $2 — текст; шлёт через notify_cmd (конфиг), текст в $SHAV_NOTIFY_MSG
+  _cmd=$(grep -E '^notify_cmd=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  [ -n "$_cmd" ] || return 0
+  _on=$(grep -E '^notify_on=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  case ${_on:-threats} in
+    never) return 0 ;;
+    always) ;;
+    *) [ "${1:-0}" -gt 0 ] 2>/dev/null || return 0 ;;
+  esac
+  SHAV_NOTIFY_MSG="$2" sh -c "$_cmd" >/dev/null 2>&1 || echo "[!] уведомление не отправлено: $_cmd" >&2
+  return 0
+}
+
+
+# ---------------------------------------------------------------- 3.0.0: отчёты, сводки, конфиг
+REPORT_AWK="$APP/lib/report.awk"
+
+run_scan_core() {   # $1 — путь, затем флаги ядра скана
+  _sc=$(scan_core) || die "нет ядер скана — bash build.sh или поставь python3"
+  if [ -n "$_sc" ] && [ "$_sc" = "$(py_core)" ]; then
+    # флагманское py-ядро: эвристики и кэш вердиктов (rs/cpp их не знают)
+    _h=$(conf_get scan_heuristics "entropy,elf,zip,tar,dbl")
+    case $_h in ''|none) ;; *) set -- "$@" --heur "$_h" ;; esac
+    [ "$(conf_get scan_cache 1)" = "1" ] && set -- "$@" --cache "$SHAV_STATE/verdicts.cache"
+  fi
+  "$_sc" scan --db "$DBFILE" --quar-dir "$SHAV_STATE/quarantine" "$@"
+  return $?
+}
+
+sh_reportc() {  # $1 — режим, $2 — файл вывода, $3 — failon, $4 — pathfile, $5 — время для jsonl
+  _m=$1; _f=$2; _fo=${3:-}; _pf=${4:-}; _tm=${5:-}
+  if [ -n "$_tm" ]; then
+    awk -v mode="$_m" -v ver="$VERSION" -v failon="$_fo" -v pathfile="$_pf" -v ts="$_tm" -f "$REPORT_AWK" "$_f"
+  else
+    awk -v mode="$_m" -v ver="$VERSION" -v failon="$_fo" -v pathfile="$_pf" -f "$REPORT_AWK" "$_f"
+  fi
+}
+
+sh_scan() {
+  _json=0; _failon=""; _nolog=0; _quar=0
+  for _a in "$@"; do
+    case $_a in
+      --json) _json=1 ;;
+      --no-log) _nolog=1 ;;
+      --fail-on=*) _failon=${_a#*=} ;;
+    esac
+  done
+  _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-scan.XXXXXX") || die "не создан временный каталог"
+  trap 'rm -rf -- "$_tmpd"' EXIT INT TERM
+  : > "$_tmpd/paths"; : > "$_tmpd/flags"
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --json|--no-log) shift ;;
+      --quarantine) _quar=1; shift ;;
+      --fail-on) shift; [ $# -gt 0 ] || die "--fail-on: нужно значение (low|medium|high|critical)"; _failon=$1; shift ;;
+      --fail-on=*) shift ;;
+      --progress) [ "$_json" = 1 ] || printf '%s\n' --progress >> "$_tmpd/flags"; shift ;;
+      --max-mb|--regex-kb|--db|--quar-dir)
+        _fl=$1; printf '%s\n' "$_fl" >> "$_tmpd/flags"; shift
+        [ $# -gt 0 ] || die "$_fl: нужно значение"; printf '%s\n' "$1" >> "$_tmpd/flags"; shift ;;
+      -*) printf '%s\n' "$1" >> "$_tmpd/flags"; shift ;;
+      *) printf '%s\n' "$1" >> "$_tmpd/paths"; shift ;;
+    esac
+  done
+  [ -s "$_tmpd/paths" ] || printf '%s\n' "$HOME" > "$_tmpd/paths"
+  case ${_failon:-} in ''|low|medium|high|critical) ;; *) die "--fail-on: low|medium|high|critical" ;; esac
+  _rc=0; _cnt=0
+  while IFS= read -r _p; do
+    [ -n "$_p" ] || continue
+    _cnt=$((_cnt+1))
+    set --
+    while IFS= read -r _f; do [ -n "$_f" ] && set -- "$@" "$_f"; done < "$_tmpd/flags"
+    if run_scan_core "$_p" "$@" >> "$_tmpd/out"; then :; else
+      _st=$?; [ "$_st" -gt "$_rc" ] && _rc=$_st
+    fi
+  done < "$_tmpd/paths"
+  [ -f "$_tmpd/out" ] || : > "$_tmpd/out"
+
+  # --- связка поверх ядра скана: события плагинов и карантин ---
+  SHAV_EXTRA_OUT="$_tmpd/out"
+  awk -F'\t' '$1=="PROG"{print $2}' "$_tmpd/out" > "$_tmpd/files" 2>/dev/null || :
+  while IFS= read -r _fp; do
+    [ -n "$_fp" ] && shav_emit scan_file "$_fp"
+  done < "$_tmpd/files"
+  awk -F'\t' '$1=="THREAT"{print $2"|"$3"|"$4"|"$5"|"$6}' "$_tmpd/out" 2>/dev/null | awk -F'|' '!seen[$1]++' > "$_tmpd/finds" || :
+  while IFS='|' read -r _tp _tn _ts _tt _td; do
+    [ -n "$_tp" ] || continue
+    shav_emit on_detect "$_tp" "$_tn" "$_ts" "$_tt" "$_td"
+    if [ "$_quar" = 1 ]; then quarantine_add "$_tp" "$_tn" >> "$_tmpd/out" || :; fi
+  done < "$_tmpd/finds"
+  _nsc=$(awk -F'\t' '$1=="DONE"{split($2,a,"=");s+=a[2]} END{print s+0}' "$_tmpd/out")
+  _nt=$(awk -F'\t' '$1=="DONE"{split($4,a,"=");t+=a[2]} END{print t+0}' "$_tmpd/out")
+  shav_emit post_scan "$_nsc" "$_nt"
+  SHAV_EXTRA_OUT=""
+
+  if [ "$_json" = 1 ]; then
+    sh_reportc json "$_tmpd/out" "" "$_tmpd/paths" ""
+  else
+    cat -- "$_tmpd/out"
+  fi
+  if [ "$_nolog" = 0 ]; then
+    mkdir -p -- "$SHAV_STATE/logs" 2>/dev/null || :
+    _ts=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '-')
+    sh_reportc jsonl "$_tmpd/out" "" "$_tmpd/paths" "$_ts" >> "$SHAV_STATE/logs/scan.jsonl" 2>/dev/null || :
+  fi
+  sh_notify "$_nt" "путей: $_cnt, угроз: $_nt"
+  if [ -n "${_failon:-}" ]; then
+    _g=$(sh_reportc gate "$_tmpd/out" "$_failon" "" "")
+    if [ "${_g:-0}" -gt 0 ] 2>/dev/null; then
+      [ "$_json" = 1 ] || printf 'порог %s: находок %s — код 3\n' "$_failon" "$_g" >&2
+      exit 3
+    fi
+  fi
+  [ "$_rc" = 0 ] || exit "$_rc"
+  exit 0
+}
+
+sh_quarantine_count() {
+  _mf="$SHAV_STATE/quarantine/manifest.db"
+  if [ -r "$_mf" ]; then awk -F'|' 'NF{n++} END{printf "%d\n", n+0}' "$_mf"; else echo 0; fi
+}
+
+sh_db_count() {
+  _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
+  _o=$("$_dbt" stats "$DBFILE" 2>/dev/null) || { echo "0 0 0 0 0 0 0 0"; return 0; }
+  _t=0; _h=0; _r=0; _f=0; _c=0; _hi=0; _m=0; _l=0
+  for _kv in $_o; do
+    _k=${_kv%%=*}; _v=${_kv#*=}
+    case $_k in
+      total) _t=$_v ;; hash) _h=$_v ;; regex) _r=$_v ;; name) _f=$_v ;;
+      critical) _c=$_v ;; high) _hi=$_v ;; medium) _m=$_v ;; low) _l=$_v ;;
+    esac
+  done
+  printf '%d %d %d %d %d %d %d %d\n' "$_t" "$_h" "$_r" "$_f" "$_c" "$_hi" "$_m" "$_l"
+}
+
+sh_stats() {
+  _js=0
+  for _a in "$@"; do [ "$_a" = --json ] && _js=1; done
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  _c=$(sh_db_count)
+  _total=${_c%% *}; _r=${_c#* }
+  _h=${_r%% *}; _r=${_r#* }
+  _rx=${_r%% *}; _r=${_r#* }
+  _fn=${_r%% *}; _r=${_r#* }
+  _crit=${_r%% *}; _r=${_r#* }
+  _high=${_r%% *}; _r=${_r#* }
+  _med=${_r%% *}; _low=${_r#* }
+  _qn=$(sh_quarantine_count)
+  _logs=$SHAV_STATE/logs/scan.jsonl
+  _ln=0; _llast="-"; _lth=0; _lp=0
+  if [ -r "$_logs" ]; then
+    _li=$(awk '{ total++; t=$0
+        if (match(t, /"ts":"[^"]*"/)) last = substr(t, RSTART+6, RLENGTH-7)
+        if (match(t, /"threats":[0-9]+/)) th = substr(t, RSTART+10, RLENGTH-10) + 0
+        if (match(t, /"paths":\[[^]]*\]/)) { p = substr(t, RSTART, RLENGTH); npth = gsub(/,/, ",", p) + 1 }
+      } END { printf "%d %s %d %d\n", total+0, (last == "" ? "-" : last), th+0, npth+0 }' "$_logs" 2>/dev/null || echo "0 - 0 0")
+    _ln=${_li%% *}; _r2=${_li#* }
+    _llast=${_r2%% *}; _r2=${_r2#* }
+    _lth=${_r2%% *}; _lp=${_r2#* }
+  fi
+  if [ "$_js" = 1 ]; then
+    printf '{"tool":"shav","version":"%s",' "$VERSION"
+    printf '"db":{"total":%s,"hash":%s,"regex":%s,"name":%s,"severity":{"critical":%s,"high":%s,"medium":%s,"low":%s}},' \
+      "$_total" "$_h" "$_rx" "$_fn" "$_crit" "$_high" "$_med" "$_low"
+    printf '"quarantine":%s,' "$_qn"
+    printf '"log":{"scans":%s,"last":"%s","threats":%s},"ok":true}\n' "$_ln" "$_llast" "$_lth"
+    exit 0
+  fi
+  echo "shav $VERSION — сводка"
+  printf '  база:      %s сигнатур (H %s, R %s, F %s)\n' "$_total" "$_h" "$_rx" "$_fn"
+  printf '  severity:  critical %s, high %s, medium %s, low %s\n' "$_crit" "$_high" "$_med" "$_low"
+  printf '  карантин:  %s объектов\n' "$_qn"
+  if [ "$_ln" = 0 ]; then
+    printf '  журнал:    пусто (%s)\n' "$_logs"
+  else
+    printf '  журнал:    %s сканов, последний %s, путей %s, находок %s\n' "$_ln" "$_llast" "$_lp" "$_lth"
+  fi
+  exit 0
+}
+
+sh_db_stats() {
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  _c=$(sh_db_count)
+  _total=${_c%% *}; _r=${_c#* }
+  _h=${_r%% *}; _r=${_r#* }
+  _rx=${_r%% *}; _r=${_r#* }
+  _fn=${_r%% *}; _r=${_r#* }
+  _crit=${_r%% *}; _r=${_r#* }
+  _high=${_r%% *}; _r=${_r#* }
+  _med=${_r%% *}; _low=${_r#* }
+  _dup=$(grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$DBFILE" | sort | uniq -d | awk 'END{print NR+0}')
+  _size=$(wc -c < "$DBFILE" | tr -d ' ')
+  echo "база: $DBFILE (${_size} байт)"
+  printf '  всего:     %s (H %s, R %s, F %s)\n' "$_total" "$_h" "$_rx" "$_fn"
+  printf '  severity:  critical %s, high %s, medium %s, low %s\n' "$_crit" "$_high" "$_med" "$_low"
+  printf '  дубликаты: %s\n' "$_dup"
+  [ "$_dup" = 0 ] || echo "  → почистить: awk '!seen[$0]++' \$база > new && mv new \$база"
+}
+
+sh_conf() {
+  _act=${1:-list}; [ $# -gt 0 ] && shift
+  case $_act in
+    list)
+      [ -r "$SHAV_CONF" ] || die "конфиг не найден: $SHAV_CONF"
+      grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$SHAV_CONF" || :
+      exit 0 ;;
+    get)
+      _k=${1:-}; [ -n "$_k" ] || die "conf get: нужно имя ключа"
+      _v=$(grep -E "^${_k}=" -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+      [ -n "$_v" ] || exit 1
+      printf '%s\n' "$_v"; exit 0 ;;
+    set)
+      _kv=${1:-}
+      case $_kv in *=*) ;; *) die "conf set: нужно КЛЮЧ=значение" ;; esac
+      _k=${_kv%%=*}; _v=${_kv#*=}
+      printf '%s' "$_k" | grep -Eq '^[a-z][a-z0-9_]*$' || die "conf set: неверное имя ключа: $_k"
+      case $_v in *"
+"*) die "conf set: значение не должно содержать перевод строки" ;; esac
+      mkdir -p -- "$(dirname -- "$SHAV_CONF")" 2>/dev/null || :
+      [ -f "$SHAV_CONF" ] || : > "$SHAV_CONF"
+      cp -- "$SHAV_CONF" "$SHAV_CONF.bak" 2>/dev/null || :
+      awk -v k="$_k" -v v="$_v" 'index($0, k "=") != 1 { print } END { print k "=" v }' \
+        "$SHAV_CONF" > "$SHAV_CONF.new.$$" || die "не записан конфиг"
+      mv -- "$SHAV_CONF.new.$$" "$SHAV_CONF"
+      echo "$_k=$_v"; exit 0 ;;
+    *)
+      die "conf: list | get <ключ> | set <ключ=значение>" ;;
+  esac
+}
+
+sh_update_check() {
+  _pyc="$APP/bin/shav-core-py"
+  command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "для update-check нужен python3"
+  [ -f "$_pyc" ] || die "нет $_pyc — переустанови shav"
+  _url=$(grep -E '^manifest_url=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+  if [ -z "$_url" ]; then
+    _dbu=$(grep -E '^db_update_url=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
+    case $_dbu in
+      */*) _url=${_dbu%/*}/manifest.json ;;
+    esac
+  fi
+  [ -n "${SHAV_BASE_URL:-}" ] && _url=${SHAV_BASE_URL%/}/manifest.json
+  [ -n "$_url" ] || die "адрес неизвестен: задай manifest_url в $SHAV_CONF или SHAV_BASE_URL"
+  _js=""
+  for _a in "$@"; do [ "$_a" = --json ] && _js="--json"; done
+  "${PYTHON:-python3}" "$_pyc" net check --url "$_url" --version "$VERSION" ${_js:+"$_js"}
+}
+
+sh_check() {   # check <файл> [--json] [--no-log]
+  _json=0; _nolog=0; _file=""
+  for _a in "$@"; do
+    case $_a in
+      --json) _json=1 ;;
+      --no-log) _nolog=1 ;;
+      -*) ;;
+      *) _file=$_a ;;
+    esac
+  done
+  [ -n "$_file" ] || die "check: нужен файл"
+  [ -e "$_file" ] || die "check: файла нет: $_file"
+  _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-check.XXXXXX") || die "не создан временный каталог"
+  trap 'rm -rf -- "$_tmpd"' EXIT INT TERM
+  printf '%s\n' "$_file" > "$_tmpd/paths"
+  _rc=0
+  _sc=$(scan_core) || die "нет ядер скана — bash build.sh (Rust) или поставь python3 (py-ядро)"
+  "$_sc" check --db "$DBFILE" --quar-dir "$SHAV_STATE/quarantine" "$_file" > "$_tmpd/out" || _rc=$?
+  if [ "$_json" = 1 ]; then
+    sh_reportc json "$_tmpd/out" "" "$_tmpd/paths" ""
+  else
+    cat -- "$_tmpd/out"
+  fi
+  if [ "$_nolog" = 0 ]; then
+    mkdir -p -- "$SHAV_STATE/logs" 2>/dev/null || :
+    _ts=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '-')
+    sh_reportc jsonl "$_tmpd/out" "" "$_tmpd/paths" "$_ts" >> "$SHAV_STATE/logs/scan.jsonl" 2>/dev/null || :
+  fi
+  [ "$_rc" = 0 ] || exit "$_rc"
+  exit 0
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+if [ "$cmd" = scan ]; then sh_scan "$@"; exit $?; fi
+if [ "$cmd" = check ]; then sh_check "$@"; exit $?; fi
+if [ "$cmd" = stats ]; then sh_stats "$@"; exit $?; fi
+if [ "$cmd" = conf ]; then sh_conf "$@"; exit $?; fi
+if [ "$cmd" = update-check ]; then sh_update_check "$@"; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = stats ]; then shift; sh_db_stats; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = verify ]; then shift; sh_db_verify; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = rollback ]; then sh_db_rollback; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = delta ]; then shift; sh_db_delta "$@"; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = keygen ]; then shift; sh_db_keygen "$@"; exit $?; fi
+if [ "$cmd" = db ] && [ "${1:-}" = sign ]; then shift; sh_db_sign "$@"; exit $?; fi
+if [ "$cmd" = import-clamav ]; then shift; sh_import_clamav "$@"; exit $?; fi
+
+case $cmd in
+  forge)  # Конструктор ядер: свой код на 3 ЯП с выбором модулей
+    command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для Конструктора"
+    [ -f "$APP/tools/coreforge.py" ] || die "Конструктор не установлен ($APP/tools/coreforge.py)"
+    exec "${PYTHON:-python3}" "$APP/tools/coreforge.py" "$@" ;;
+  tui)
+    command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для TUI"
+    [ -f "$APP/tui/shav_tui.py" ] || die "TUI не установлен ($APP/tui/shav_tui.py)"
+    exec "${PYTHON:-python3}" "$APP/tui/shav_tui.py" "$@" ;;
+  gui)
+    command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для GUI"
+    [ -f "$APP/gui/shav_gui.py" ] || die "GUI не установлен ($APP/gui/shav_gui.py)"
+    exec "${PYTHON:-python3}" "$APP/gui/shav_gui.py" "$@" ;;
+
+  help|--help|-h)
+    usage; exit 0 ;;
+
+  version|--version|-V)
+    echo "shav $VERSION (связка)"
+    if _sc=$(scan_core); then echo "  скан: $($_sc version)"; else echo "  скан: не собран (bash build.sh, нужен rustc)"; fi
+    echo "  по умолчанию: $(conf_get engine_default py) (ключ engine_default)"
+    if _dt=$(db_tool); then echo "  база: $($_dt version)"; else echo "  база: не собран (bash build.sh)"; fi
+    if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -x "$APP/bin/shav-core-py" ]; then
+      echo "  сеть/скан py: $("$APP/bin/shav-core-py" version)"
+    else echo "  сеть/скан py: недоступно (нужны python3 и bin/shav-core-py)"; fi
+    exit 0 ;;
+
+  doctor)
+    doctor; exit 0 ;;
+
+  selftest)
+    _fail=0
+    if _sc=$(scan_core); then "$_sc" selftest --db "$DBFILE" || _fail=1
+    else echo "[x] ядро скана не собрано (bin/shav-scan) — bash build.sh (нужен rustc)" >&2; _fail=1; fi
+    if _dt=$(db_tool); then "$_dt" selftest --db "$DBFILE" || _fail=1
+    else echo "[x] ядро базы не собрано (bin/shav-db) — bash build.sh" >&2; _fail=1; fi
+    if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -x "$APP/bin/shav-core-py" ]; then
+      "$APP/bin/shav-core-py" selftest --db "$DBFILE" || _fail=1
+    else echo "[x] ядро Python недоступно (нужны python3 и bin/shav-core-py)" >&2; _fail=1; fi
+    [ "$_fail" = 0 ] || exit 1
+    exit 0 ;;
+
+  quarantine)
+    cmd_quarantine "$@"; exit $? ;;
+
+  db)
+    if [ $# -gt 0 ]; then sub=$1; shift; else sub=info; fi
+    case $sub in
+      info) sh_db_info ;;
+      add-hash) sh_db_add H "$@"; exit $? ;;
+      add-sig) sh_db_add R "$@"; exit $? ;;
+      add-name) sh_db_add F "$@"; exit $? ;;
+      update) sh_db_update "$@"; exit $? ;;
+      dedup) sh_db_dedup ;;
+      *) die "db: info | add-hash | add-sig | add-name | update | dedup (stats/verify/rollback/delta/keygen/sign — отдельно)" ;;
+    esac ;;
+
+  *)
+    usage >&2
+    exit 2 ;;
+esac

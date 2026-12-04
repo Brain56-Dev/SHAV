@@ -1,0 +1,967 @@
+#!/usr/bin/env python3
+# core-py/shav-core-py — shav 3.0.0: ФЛАГМАНСКОЕ ядро (Python 3, только stdlib).
+#
+# РОЛЬ В ПРОЕКТЕ (см. obsidian: «Ядро Python», docs/STRUCTURE.md)
+#   С 3.0.0 это ядро скана ПО УМОЛЧАНИЮ (conf: engine_default=py) и единственное
+#   сетевое ядро. Развивается активнее остальных: сигнатуры, эвристики «как у
+#   настоящих антивирусов», скан архивов, кэш вердиктов, обновление базы.
+#   Rust-ядро (shav-scan) — быстрый альтернативный скан; C++ (shav-db) — база.
+#
+# ПРОТОКОЛ СВЯЗИ (контракт! связка shav парсит вывод awk'ом по табам):
+#   PROG\t<путь>                                  прогресс (только с --progress)
+#   SKIP\t<путь>\t<причина>                       пропуск (только с --progress)
+#   THREAT\t<путь>\t<имя>\t<sev>\t<тип>\t<детали> находка
+#   DONE\tscanned=N\tskipped=M\tthreats=K\tseconds=T\tcore=py
+#   SELFTEST\t<кейс>\tok|fail ... SELFTEST\tRESULT\tOK|FAIL
+#   Коды возврата: 0 — чисто, 1 — угрозы, 2 — ошибка.
+#   НЕ МЕНЯЙ число полей в строках — lib/report.awk рассчитан на этот формат.
+#
+# КОМАНДЫ
+#   scan|check  [--db F] [--quar-dir D] [--max-mb N] [--regex-kb N]
+#               [--heur entropy,elf,zip,tar,dbl|none] [--cache PATH] [--progress]
+#               [--quarantine]            (автономный карантин для standalone-ядер)
+#   selftest    [--db F]
+#   net update  --url U --db D [--mirrors CSV] [--want HEX] [--pubkey HEX]
+#               [--mode full|delta] [--ed25519 PATH] [--conf PATH]
+#   net check   --url U --version V [--json]
+#
+# ЭВРИСТИКИ (ключ scan_heuristics в conf, детали в Obsidian «План A»):
+#   entropy — энтропия Шеннона: >=7.5 medium (упаковщик), >=7.2 low;
+#   elf     — ELF с сегментом PT_LOAD W+X (запись+исполнение) — medium;
+#   zip/tar — скан ВНУТРИ архивов: хэш/regex по каждому члену;
+#   dbl     — двойное расширение (photo.jpg.exe) — low.
+#   Эвристики работают ТОЛЬКО если сигнатуры молчат: сигнатура всегда важнее.
+#
+# КЭШ ВЕРДИКТОВ (scan_cache=1): sqlite в $SHAV_STATE/verdicts.cache. Ключ
+#   dev:ino:size:mtime_ns:dbsha — любое изменение файла или базы инвалидирует
+#   запись. Кэш никогда не должен ломать скан: все ошибки глушатся.
+#
+# Для разработчиков: каждый раздел помечен баннером; инварианты протокола
+# описаны у соответствующих функций. Лицензия: MIT.
+import fnmatch
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import string
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+SHAV_VERSION = "3.0.0"
+UA = f"shav-net/{SHAV_VERSION}"
+SEVERITIES = ("low", "medium", "high", "critical")
+
+# Расширения для эвристики двойного расширения: последнее — исполняемое,
+# предыдущее — «безопасное» для пользователя (фото, документ, видео...).
+EXEC_EXTS = {"exe", "scr", "com", "pif", "bat", "cmd", "js", "jse",
+             "vbs", "vbe", "ps1", "sh", "jar", "apk", "msi"}
+SAFE_EXTS = {"jpg", "jpeg", "png", "gif", "bmp", "webp", "pdf", "txt", "doc",
+             "docx", "xls", "xlsx", "ppt", "pptx", "mp3", "mp4", "avi", "mkv"}
+
+
+def err(msg):
+    print(f"shav: {msg}", file=sys.stderr)
+
+
+def die(msg, code=2):
+    err(msg)
+    sys.exit(code)
+
+
+# ================================================================ конфиг
+def conf_get(conf_path, key, default=""):
+    """Прочитать KEY=VALUE из конфига связки. Последнее вхождение побеждает."""
+    if not conf_path or not os.path.isfile(conf_path):
+        return default
+    val = default
+    try:
+        with open(conf_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(f"{key}="):
+                    val = line.split("=", 1)[1]
+    except OSError:
+        return default
+    return val
+
+
+# ================================================================ база
+def posix_to_py(pat):
+    """POSIX ERE -> Python re: классы [:...:] и границы слов."""
+    repl = {
+        "space": r"\t\n\x0b\f\r ",
+        "digit": "0-9",
+        "xdigit": "0-9A-Fa-f",
+        "alpha": "A-Za-z",
+        "alnum": "0-9A-Za-z",
+        "upper": "A-Z",
+        "lower": "a-z",
+        "blank": r"\t ",
+        "cntrl": r"\x00-\x1f\x7f",
+        "graph": r"\x21-\x7e",
+        "print": r"\x20-\x7e",
+        "punct": re.escape(string.punctuation),
+    }
+    pat = re.sub(r"\[:([a-z]+):\]",
+                 lambda m: repl.get(m.group(1), m.group(0)), pat)
+    pat = pat.replace("\\<", "\\b").replace("\\>", "\\b")
+    return pat
+
+
+class Sig:
+    """Одна сигнатура базы. rx компилируется один раз на загрузку."""
+    __slots__ = ("kind", "value", "name", "sev", "rx")
+
+    def __init__(self, kind, value, name, sev):
+        self.kind = kind
+        self.value = value
+        self.name = name
+        self.sev = sev
+        self.rx = None
+        if kind in ("R", "F"):
+            try:
+                self.rx = re.compile(posix_to_py(value),
+                                     re.IGNORECASE | re.MULTILINE)
+            except re.error:
+                self.rx = None
+
+
+def load_db(path):
+    """Разбор базы. Формат: H|R|F|значение|Имя|severity. Поля режем С КОНЦА:
+    в regex-значении бывает '|' (инвариант с версии 2.0 — не «оптимизируй»!)."""
+    hashes, content, names = {}, [], []
+    bad = 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.rstrip("\n").rstrip("\r")
+                if not line or line.lstrip().startswith("#"):
+                    continue
+                parts = line.split("|")
+                if len(parts) < 4 or parts[0] not in ("H", "R", "F"):
+                    bad += 1
+                    continue
+                kind, sev, name = parts[0], parts[-1], parts[-2]
+                value = "|".join(parts[1:-2])
+                if sev not in SEVERITIES:
+                    bad += 1
+                    continue
+                if kind == "H" and not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+                    bad += 1
+                    continue
+                sig = Sig(kind, value, name, sev)
+                if kind in ("R", "F") and sig.rx is None:
+                    bad += 1
+                    continue
+                if kind == "H":
+                    hashes[value.lower()] = (name, sev)
+                elif kind == "R":
+                    content.append(sig)
+                else:
+                    names.append(sig)
+    except OSError as e:
+        die(f"база не читается: {path} ({e})")
+    return hashes, content, names, bad
+
+
+# ================================================================ эвристики
+def entropy_of(data):
+    """Энтропия Шеннона байт (0.0..8.0). Пустой/короткий ввод -> 0.0."""
+    if len(data) < 256:
+        return 0.0
+    hist = [0] * 256
+    for b in data:
+        hist[b] += 1
+    n = len(data)
+    h = 0.0
+    for c in hist:
+        if c:
+            p = c / n
+            h -= p * math.log2(p)
+    return h
+
+
+def elf_wx(path):
+    """True, если у ELF есть PT_LOAD с правами запись+исполнение (W+X).
+    Разбираем program headers ELF32/ELF64 сами, без внешних утилит.
+    None — это не ELF или файл не разобрать."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(1024 * 1024)
+    except OSError:
+        return None
+    if len(head) < 52 or head[:4] != b"\x7fELF":
+        return None
+    rd = lambda off, ln: int.from_bytes(head[off:off + ln], "little") \
+        if off + ln <= len(head) else None
+    is64 = head[4] == 2
+    if is64:
+        phoff, phesize, phnum = rd(0x20, 8), rd(0x36, 2), rd(0x38, 2)
+    else:
+        phoff, phesize, phnum = rd(0x1C, 4), rd(0x2A, 2), rd(0x2C, 2)
+    if not phoff or not phnum or phnum > 96 or not phesize:
+        return None
+    for i in range(phnum):
+        base = phoff + i * phesize
+        if rd(base, 4) != 1:            # PT_LOAD
+            continue
+        flags = rd(base + (4 if is64 else 24), 4)
+        if flags is not None and flags & 0x1 and flags & 0x2:  # X и W
+            return True
+    return False
+
+
+def is_double_ext(name):
+    """photo.jpg.exe -> True; report.pdf -> False; .tar.gz -> False."""
+    parts = name.lower().split(".")
+    if len(parts) < 3 or parts[-1] not in EXEC_EXTS:
+        return False
+    return any(p in SAFE_EXTS for p in parts[1:-1])
+
+
+# ================================================================ скан
+class Options:
+    """Настройки одного запуска. Конфиг связки читается один раз."""
+    def __init__(self):
+        conf = os.environ.get("SHAV_CONF", "")
+        try:
+            self.max_bytes = int(conf_get(conf, "scan_max_file_mb", "200")) * 1024 * 1024
+        except ValueError:
+            self.max_bytes = 200 * 1024 * 1024
+        try:
+            self.regex_bytes = int(conf_get(conf, "regex_max_kb", "512")) * 1024
+        except ValueError:
+            self.regex_bytes = 512 * 1024
+        # эвристики: строка из conf/ключа --heur, 'none' выключает всё
+        heur = conf_get(conf, "scan_heuristics", "entropy,elf,zip,tar,dbl")
+        self.heur = {h.strip() for h in heur.split(",") if h.strip()} \
+            if heur.lower() != "none" else set()
+        self.exclude = [p.strip() for p in
+                        conf_get(conf, "scan_exclude", "").split(",") if p.strip()]
+        self.progress = False
+        self.qu_dir = ""
+        self.quarantine = False      # автономный карантин (standalone-ядра)
+        self.cache_path = ""         # путь кэша вердиктов
+        self.dbsha = ""              # sha256 базы — часть ключа кэша
+        self._cache = None           # ленивое sqlite-соединение
+
+    # --- кэш вердиктов -----------------------------------------------------
+    # Разработчику: любая ошибка кэша должна гаситься — скан важнее кэша.
+    def cache_conn(self):
+        if self._cache is None and self.cache_path:
+            try:
+                c = sqlite3.connect(self.cache_path, timeout=2)
+                c.execute("CREATE TABLE IF NOT EXISTS vc ("
+                          "key TEXT PRIMARY KEY, hash TEXT, findings TEXT, ts REAL)")
+                self._cache = c
+            except sqlite3.Error:
+                self._cache = None
+        return self._cache
+
+    def cache_key(self, md):
+        return f"{md.st_dev}:{md.st_ino}:{md.st_size}:{md.st_mtime_ns}:{self.dbsha[:16]}"
+
+    def cache_get(self, key):
+        c = self.cache_conn()
+        if not c:
+            return None
+        try:
+            row = c.execute("SELECT hash, findings FROM vc WHERE key=?",
+                            (key,)).fetchone()
+            return (row[0], json.loads(row[1])) if row else None
+        except (sqlite3.Error, ValueError):
+            return None
+
+    def cache_put(self, key, hexd, findings):
+        c = self.cache_conn()
+        if not c:
+            return
+        try:
+            c.execute("INSERT OR REPLACE INTO vc VALUES (?,?,?,?)",
+                      (key, hexd, json.dumps(findings), time.time()))
+            c.commit()
+        except sqlite3.Error:
+            pass
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def excluded(path, qu_dir):
+    """Не сканируем ничего внутри карантина — иначе найдём сами себя."""
+    q = qu_dir.rstrip("/")
+    if not q:
+        return False
+    try:
+        return os.path.commonpath([os.path.abspath(path), os.path.abspath(q)]) == os.path.abspath(q)
+    except ValueError:
+        return False
+
+
+def excluded_glob(path, pats):
+    """conf scan_exclude: шаблоны по имени и полному пути (fnmatch)."""
+    if not pats:
+        return False
+    base = os.path.basename(path)
+    return any(fnmatch.fnmatch(base, p) or fnmatch.fnmatch(path, p) for p in pats)
+
+
+def emit_threat(path, name, sev, typ, detail):
+    # Инвариант протокола: ровно 6 таб-полей (см. шапку файла).
+    path = str(path).replace("\t", " ").replace("\n", " ")
+    detail = str(detail).replace("\t", " ").replace("\n", " ")
+    print(f"THREAT\t{path}\t{name}\t{sev}\t{typ}\t{detail}")
+
+
+class Stats:
+    def __init__(self):
+        self.scanned = 0
+        self.skipped = 0
+        self.threats = 0
+
+
+def qmove(path, o):
+    """Автономный карантин для standalone-ядер Конструктора: chmod 000,
+    перенос в карантин, строка QMOV для совместимого манифеста связки.
+    Связка при обычном скане делает карантин САМА (lib/quarantine.sh) —
+    --quarantine ей не передаётся, конфликтов нет."""
+    base = os.path.basename(path)
+    qid = f"{int(time.time())}-{base}"
+    dst = os.path.join(o.qu_dir, qid)
+    try:
+        os.chmod(path, 0o000)
+        os.replace(path, dst)
+    except OSError:
+        return
+    print(f"QMOV\t{path}\t{dst}")
+
+
+def check_signatures(path, size, db, o):
+    """Сигнатурная часть: хэш, содержимое, имя. Возвращает список находок
+    [(имя, sev, тип, детали), ...] — без печати, чтобы кэш сохранял результат."""
+    hashes, content, names = db[0], db[1], db[2]
+    findings = []
+    hexd = sha256_file(path)
+    if hexd is None:
+        return None, findings
+    hit = hashes.get(hexd)
+    if hit is not None:
+        findings.append((hit[0], hit[1], "hash", hexd))
+    if content and size > 0:
+        try:
+            want = min(o.regex_bytes, size)
+            with open(path, "rb") as f:
+                buf = f.read(want)
+            text = buf.decode("utf-8", errors="replace")
+            for sig in content:
+                if sig.rx.search(text):
+                    findings.append((sig.name, sig.sev, "content", "regex"))
+        except OSError:
+            pass
+    if names:
+        base = os.path.basename(path)
+        for sig in names:
+            if sig.rx.search(base):
+                findings.append((sig.name, sig.sev, "name", "regex"))
+    return hexd, findings
+
+
+def heuristics(path, size, findings):
+    """Эвристики «как у настоящих антивирусов»: только для файлов, которые
+    сигнатуры НЕ опознали (сигнатура всегда приоритетнее — меньше шума).
+    dbl — по имени, работает на любом размере; entropy/elf читают файл
+    и имеют смысл только от 4 КиБ (меньше — шум)."""
+    out = list(findings)
+    if out:
+        return out
+    if "dbl" in HEUR and is_double_ext(os.path.basename(path)):
+        out.append(("Heuristic.Double-Ext", "low", "heuristic", "двойное расширение"))
+    if size < 4096:
+        return out
+    try:
+        with open(path, "rb") as f:
+            head = f.read(min(256 * 1024, size))
+    except OSError:
+        return out
+    if "elf" in HEUR:
+        if elf_wx(path) is True:
+            out.append(("Heuristic.ELF-WX", "medium", "heuristic", "сегмент W+X"))
+    if "entropy" in HEUR:
+        e = entropy_of(head)
+        if e >= 7.5:
+            out.append(("Heuristic.Packed", "medium", "heuristic", f"энтропия {e:.2f}"))
+        elif e >= 7.2:
+            out.append(("Heuristic.High-Entropy", "low", "heuristic", f"энтропия {e:.2f}"))
+    return out
+
+
+HEUR = set()  # текущий набор эвристик (заполняется в run_scan; см. Options.heur)
+
+
+def scan_zip(path, db, o, st):
+    """Скан внутри ZIP: хэш/regex по каждому члену. Путь находки —
+    zip://<архив>!<член>. Связка такой путь карантинить не будет (не файл) —
+    это нормально: член извлекается только вместе с архивом."""
+    hashes, content, names = db[0], db[1], db[2]
+    try:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if info.is_dir():
+                    continue
+                try:
+                    with z.open(info) as f:
+                        data = f.read(min(info.file_size, o.regex_bytes, 8 * 1024 * 1024))
+                except (OSError, RuntimeError, zipfile.BadZipFile):
+                    st.skipped += 1
+                    continue
+                st.scanned += 1
+                label = f"zip://{path}!{info.filename}"
+                hexd = hashlib.sha256(data).hexdigest()
+                hit = hashes.get(hexd)
+                if hit is not None:
+                    emit_threat(label, hit[0], hit[1], "zip", hexd)
+                    st.threats += 1
+                if content and data:
+                    text = data.decode("utf-8", errors="replace")
+                    for sig in content:
+                        if sig.rx.search(text):
+                            emit_threat(label, sig.name, sig.sev, "zip", "regex")
+                            st.threats += 1
+                if names:
+                    mbase = os.path.basename(info.filename)
+                    for sig in names:
+                        if sig.rx.search(mbase):
+                            emit_threat(label, sig.name, sig.sev, "zip", "regex")
+                            st.threats += 1
+    except (zipfile.BadZipFile, OSError, RuntimeError):
+        st.skipped += 1
+
+
+def scan_tar(path, db, o, st):
+    """Скан внутри tar/tar.gz/tar.bz2/tar.xz — как scan_zip, но tarfile."""
+    hashes, content, names = db[0], db[1], db[2]
+    try:
+        with tarfile.open(path, "r:*") as t:
+            for m in t:
+                if not m.isfile():
+                    continue
+                try:
+                    f = t.extractfile(m)
+                    data = f.read(min(m.size, o.regex_bytes, 8 * 1024 * 1024)) if f else b""
+                except (OSError, tarfile.TarError):
+                    st.skipped += 1
+                    continue
+                st.scanned += 1
+                label = f"tar://{path}!{m.name}"
+                hexd = hashlib.sha256(data).hexdigest()
+                hit = hashes.get(hexd)
+                if hit is not None:
+                    emit_threat(label, hit[0], hit[1], "tar", hexd)
+                    st.threats += 1
+                if content and data:
+                    text = data.decode("utf-8", errors="replace")
+                    for sig in content:
+                        if sig.rx.search(text):
+                            emit_threat(label, sig.name, sig.sev, "tar", "regex")
+                            st.threats += 1
+                if names:
+                    mbase = os.path.basename(m.name)
+                    for sig in names:
+                        if sig.rx.search(mbase):
+                            emit_threat(label, sig.name, sig.sev, "tar", "regex")
+                            st.threats += 1
+    except (tarfile.TarError, OSError, ValueError):
+        st.skipped += 1
+
+
+def scan_file(path, db, o, st):
+    """Один файл. Контракт: максимум один PROG, находки THREAT-ами,
+    пропуск — SKIP с причиной. Кэш вердиктов работает только для обычных
+    файлов (архивы дешёвее пересканировать целиком)."""
+    if o.progress:
+        print(f"PROG\t{path}")
+    if excluded(path, o.qu_dir) or excluded_glob(path, o.exclude):
+        return
+    try:
+        md = os.stat(path)
+    except OSError:
+        return
+    if not os.path.isfile(path):
+        return
+    size = md.st_size
+    if size > o.max_bytes:
+        st.skipped += 1
+        if o.progress:
+            print(f"SKIP\t{path}\tкрупный файл ({size} байт)")
+        return
+    if not os.access(path, os.R_OK):
+        st.skipped += 1
+        if o.progress:
+            print(f"SKIP\t{path}\tне читается")
+        return
+
+    ckey = o.cache_key(md) if o.cache_path else None
+    if ckey:
+        cached = o.cache_get(ckey)
+        if cached is not None:
+            _hexd, finds = cached
+            st.scanned += 1
+            for name, sev, typ, det in finds:
+                emit_threat(path, name, sev, typ, det)
+            st.threats += len(finds)
+            return
+
+    st.scanned += 1
+    hexd, findings = check_signatures(path, size, db, o)
+    if hexd is None:
+        st.skipped += 1
+        if o.progress:
+            print(f"SKIP\t{path}\tне читается")
+        return
+    findings = heuristics(path, size, findings)
+    for name, sev, typ, det in findings:
+        emit_threat(path, name, sev, typ, det)
+    st.threats += len(findings)
+    if ckey:
+        o.cache_put(ckey, hexd, findings)
+    if findings and o.quarantine:
+        qmove(path, o)
+
+    # --- архивы: сканируем содержимое поверх самого файла ---
+    low = path.lower()
+    if "zip" in HEUR and low.endswith(".zip"):
+        scan_zip(path, db, o, st)
+    if "tar" in HEUR and (low.endswith(".tar") or low.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))):
+        scan_tar(path, db, o, st)
+
+
+def iter_files(path):
+    """Обход дерева. Символьные ссылки не разворачиваем (петли и дубль-скан)."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        for root, _dirs, files in os.walk(path, followlinks=False):
+            for fn in files:
+                yield os.path.join(root, fn)
+    else:
+        yield path
+
+
+def run_scan(mode, args):
+    global HEUR
+    o = Options()
+    dbfile = None
+    paths = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--db" and i + 1 < len(args):
+            dbfile = args[i + 1]; i += 2
+        elif a == "--quar-dir" and i + 1 < len(args):
+            o.qu_dir = args[i + 1]; i += 2
+        elif a == "--max-mb" and i + 1 < len(args):
+            try:
+                o.max_bytes = int(args[i + 1]) * 1024 * 1024
+            except ValueError:
+                die(f"--max-mb: нужно число, получено: {args[i + 1]}")
+            i += 2
+        elif a == "--regex-kb" and i + 1 < len(args):
+            try:
+                o.regex_bytes = int(args[i + 1]) * 1024
+            except ValueError:
+                die(f"--regex-kb: нужно число, получено: {args[i + 1]}")
+            i += 2
+        elif a == "--heur" and i + 1 < len(args):
+            hv = args[i + 1]
+            o.heur = set() if hv.lower() == "none" else \
+                {h.strip() for h in hv.split(",") if h.strip()}
+            i += 2
+        elif a == "--cache" and i + 1 < len(args):
+            o.cache_path = args[i + 1]; i += 2
+        elif a == "--quarantine":
+            o.quarantine = True; i += 1
+        elif a == "--progress":
+            o.progress = True; i += 1
+        elif a.startswith("--"):
+            i += 1  # неизвестный флаг — игнорируем (совместимость со связкой)
+        else:
+            paths.append(a); i += 1
+    if dbfile is None:
+        die("не задана база: --db ФАЙЛ")
+    if not paths:
+        die("не задан путь сканирования" if mode == "scan" else "check: нужен файл")
+    if mode == "check":
+        f = paths[0]
+        if not os.path.exists(f):
+            die(f"check: файла нет: {f}")
+        paths = [f]
+    HEUR = o.heur
+    if o.cache_path:
+        o.dbsha = sha256_file(dbfile) or "-"
+        try:
+            os.makedirs(os.path.dirname(o.cache_path) or ".", exist_ok=True)
+        except OSError:
+            o.cache_path = ""
+    t0 = time.monotonic()
+    db = load_db(dbfile)
+    st = Stats()
+    rc = 0
+    for p in paths:
+        if mode == "check":
+            scan_file(p, db, o, st)
+        else:
+            if not os.path.exists(p):
+                err(f"путь не найден, пропускаю: {p}")
+                continue
+            for fp in iter_files(p):
+                scan_file(fp, db, o, st)
+    secs = time.monotonic() - t0
+    print(f"DONE\tscanned={st.scanned}\tskipped={st.skipped}\t"
+          f"threats={st.threats}\tseconds={secs:.4f}\tcore=py")
+    if st.threats > 0:
+        rc = 1
+    sys.exit(rc)
+
+
+# ================================================================ самотест
+def cmd_selftest(args):
+    """selftest проверяет инварианты: константы sha256, разбор базы, regex
+    на EICAR, пустые матчи, эвристики. CI (tests/test_all.sh) зовёт его
+    для каждого ядра — новый алгоритм = новый кейс здесь."""
+    dbfile = "db/signatures.db"
+    i = 0
+    while i < len(args):
+        if args[i] == "--db" and i + 1 < len(args):
+            dbfile = args[i + 1]; i += 2
+        else:
+            i += 1
+    ok = True
+    if hashlib.sha256(b"abc").hexdigest() != \
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad":
+        print("SELFTEST FAIL: sha256('abc') не совпал")
+        ok = False
+    _h, content, names, bad = load_db(dbfile)
+    if bad:
+        print(f"SELFTEST FAIL: в базе {bad} битых строк")
+        ok = False
+    if not content:
+        print("SELFTEST FAIL: в базе нет regex-сигнатур")
+        ok = False
+    eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    if not any(s.rx.search(eicar) for s in content):
+        print("SELFTEST FAIL: EICAR не пойман regex-сигнатурами")
+        ok = False
+    for s in names + content:
+        if s.rx and s.rx.search(""):
+            print(f"SELFTEST FAIL: сигнатура {s.name} матчит пустую строку")
+            ok = False
+    # --- эвристики ---
+    if abs(entropy_of(bytes(range(256)) * 16) - 8.0) > 1e-9:
+        print("SELFTEST FAIL: энтропия равномерных байт != 8.0")
+        ok = False
+    if entropy_of(b"a" * 4096) != 0.0:
+        print("SELFTEST FAIL: энтропия константы != 0.0")
+        ok = False
+    if not is_double_ext("photo.jpg.exe") or is_double_ext("report.pdf") \
+            or is_double_ext("backup.tar.gz"):
+        print("SELFTEST FAIL: эвристика двойного расширения")
+        ok = False
+    if not ok:
+        sys.exit(1)
+    print("SELFTEST RESULT OK")
+    sys.exit(0)
+
+
+# ==== FORGE:NET-BEGIN (блок целиком извлекает tools/coreforge.py) ====
+# ================================================================ сеть
+def fetch(url, dest, timeout=60):
+    """Скачать url в dest. True при успехе."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r, \
+                open(dest, "wb") as f:
+            shutil.copyfileobj(r, f)
+        return True
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+        return False
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ed25519_verify(ed_path, f, sig, pubkey):
+    try:
+        r = subprocess.run([sys.executable, ed_path, "verify", f, sig, pubkey],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=120)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def count_sigs(path):
+    n = 0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if line and not line.startswith("#"):
+                n += 1
+    return n
+
+
+def apply_delta(db, delta, out):
+    """Порт shav-db apply: удаления на местах, дополнения в конец."""
+    del_set, add = set(), []
+    with open(delta, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.rstrip("\n")
+            if line.endswith("\r"):
+                line = line[:-1]
+            if len(line) >= 2 and line[0] == "-":
+                del_set.add(line[1:])
+            elif len(line) >= 2 and line[0] == "+":
+                add.append(line[1:])
+    with open(db, encoding="utf-8", errors="replace") as fin, \
+            open(out, "w", encoding="utf-8", newline="\n") as fout:
+        for raw in fin:
+            line = raw.rstrip("\n")
+            if line.endswith("\r"):
+                line = line[:-1]
+            if line in del_set:
+                continue
+            fout.write(line + "\n")
+        for a in add:
+            fout.write(a + "\n")
+
+
+def net_update(args):
+    opt = {"url": "", "db": "", "mirrors": "", "want": "", "pubkey": "",
+           "mode": "full", "ed25519": "", "conf": ""}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--") and i + 1 < len(args):
+            key = a[2:].replace("-", "_")
+            if key in opt:
+                opt[key] = args[i + 1]; i += 2; continue
+        die(f"net update: неизвестный или неполный аргумент: {a}")
+    if not opt["url"] or not opt["db"]:
+        die("net update: нужны --url и --db")
+    if opt["mode"] not in ("full", "delta"):
+        die("net update: --mode full|delta")
+
+    urls = [opt["url"]]
+    if opt["mirrors"]:
+        urls += [m.strip() for m in opt["mirrors"].split(",") if m.strip()]
+    tmpd = tempfile.mkdtemp(prefix="shav-net.")
+    tmp = os.path.join(tmpd, "db")
+    try:
+        src = ""
+        for u in urls:
+            if fetch(u, tmp):
+                src = u
+                break
+            print(f"[!] адрес недоступен: {u}", file=sys.stderr)
+        if not src:
+            die("ни один адрес не ответил")
+
+        if src != opt["url"]:
+            print(f"[~] база взята с зеркала: {src}", file=sys.stderr)
+
+        bad = 0
+        with open(tmp, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if not re.match(r"^[HRF]\|.*\|.*\|", line):
+                    bad += 1
+        if bad:
+            die(f"в скачанной базе {bad} битых строк — откат")
+
+        want = opt["want"].strip().lower()
+        if not want:
+            side = tmp + ".sha"
+            if fetch(src + ".sha256", side) and os.path.getsize(side) > 0:
+                with open(side) as f:
+                    first = f.readline().split()
+                want = first[0].strip().lower() if first else ""
+                if want:
+                    print(f"[~] sha256 взят с сервера ({src}.sha256); "
+                          f"задай db_update_sha256 для защиты от подмены",
+                          file=sys.stderr)
+
+        pk = opt["pubkey"].strip()
+        if pk:
+            sigf = tmp + ".sig"
+            if fetch(src + ".sig", sigf):
+                if not opt["ed25519"] or \
+                        not ed25519_verify(opt["ed25519"], tmp, sigf, pk):
+                    die("подпись базы не сошлась — откат")
+                print("подпись Ed25519 базы проверена")
+            else:
+                die(f"подпись {src}.sig не скачалась — откат (задан db_update_pubkey)")
+
+        dbfile = opt["db"]
+        if opt["mode"] == "delta" and want and os.path.isfile(dbfile):
+            deltaf = os.path.join(tmpd, "delta")
+            if fetch(src + ".delta", deltaf) and os.path.getsize(deltaf) > 0:
+                dok = True
+                if pk:
+                    dsig = deltaf + ".sig"
+                    if fetch(src + ".delta.sig", dsig) and opt["ed25519"] and \
+                            ed25519_verify(opt["ed25519"], deltaf, dsig, pk):
+                        dok = True
+                    else:
+                        dok = False
+                        print("[~] подпись дельты не сошлась — качаю полную базу",
+                              file=sys.stderr)
+                if dok:
+                    applied = os.path.join(tmpd, "applied")
+                    apply_delta(dbfile, deltaf, applied)
+                    if sha256_of(applied) == want:
+                        if os.path.exists(dbfile):
+                            shutil.copyfile(dbfile, dbfile + ".bak")
+                        os.replace(applied, dbfile)
+                        print(f"дельта применена (сигнатур: {count_sigs(dbfile)}); "
+                              f"старая сохранена как {dbfile}.bak")
+                        return 0
+                    print("[~] дельта не сошлась с sha256 — качаю полную базу",
+                          file=sys.stderr)
+            else:
+                print("[~] дельты нет на сервере — качаю полную базу",
+                      file=sys.stderr)
+
+        if want:
+            got = sha256_of(tmp)
+            if got != want:
+                die(f"sha256 базы не совпал (ожидали {want}, получили {got}) — откат")
+            print("sha256 базы проверен")
+        else:
+            conf = opt["conf"] or "~/.config/shav/shav.conf"
+            print(f"[~] db_update_sha256 не задан в {conf} — "
+                  f"проверка целостности пропущена", file=sys.stderr)
+
+        if os.path.exists(dbfile):
+            shutil.copyfile(dbfile, dbfile + ".bak")
+        os.replace(tmp, dbfile)
+        print(f"база обновлена (сигнатур: {count_sigs(dbfile)}); "
+              f"старая сохранена как {dbfile}.bak")
+        return 0
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+
+
+def vkey(v):
+    out = []
+    for part in v.split("."):
+        out.append(int(part) if part.isdigit() else 0)
+    return tuple(out)
+
+
+def net_check(args):
+    url, cur, as_json = "", "", False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--url" and i + 1 < len(args):
+            url = args[i + 1]; i += 2
+        elif a == "--version" and i + 1 < len(args):
+            cur = args[i + 1]; i += 2
+        elif a == "--json":
+            as_json = True; i += 1
+        else:
+            die(f"net check: неизвестный или неполный аргумент: {a}")
+    if not url or not cur:
+        die("net check: нужны --url и --version")
+    tmp = tempfile.mktemp(prefix="shav-man.")
+    try:
+        if not fetch(url, tmp):
+            die(f"не скачан манифест: {url}")
+        try:
+            with open(tmp, encoding="utf-8", errors="replace") as f:
+                man = json.load(f)
+        except (ValueError, OSError):
+            die(f"манифест не разобран: {url}")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    new = str(man.get("version", ""))
+    arc = str(man.get("archive", ""))
+    dbsha = str(man.get("db_sha256", ""))
+    if not new:
+        die("в манифесте нет поля version")
+    if new == cur:
+        state = "actual"
+    elif vkey(new) > vkey(cur):
+        state = "new"
+    else:
+        state = "older"
+    if as_json:
+        print(json.dumps({"tool": "shav", "version": cur, "available": new,
+                          "state": state, "archive": arc or "-",
+                          "db_sha256": dbsha or "-"}))
+        return 0
+    print(f"shav {cur} · сервер: {url}")
+    if state == "actual":
+        print("  версия: актуальна")
+    elif state == "older":
+        print(f"  версия: на сервере старее ({new}) — оставайся на {cur}")
+    else:
+        print(f"  версия: доступна {new}")
+        if arc:
+            print(f"  архив:  {arc}")
+    if dbsha:
+        print(f"  база:   sha256 {dbsha[:8]}…")
+    return 0
+# ==== FORGE:NET-END ===
+
+
+# ================================================================ диспетчер
+def main(argv):
+    if len(argv) < 1:
+        print("usage: shav-core-py scan|check|selftest|version|net update|net check",
+              file=sys.stderr)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "version":
+        print(f"shav-core-py {SHAV_VERSION}")
+        return 0
+    if cmd == "selftest":
+        cmd_selftest(rest)
+    if cmd == "scan" or cmd == "check":
+        run_scan(cmd, rest)
+    if cmd == "net" and rest and rest[0] == "update":
+        return net_update(rest[1:])
+    if cmd == "net" and rest and rest[0] == "check":
+        return net_check(rest[1:])
+    print(f"shav-core-py: неизвестная команда: {cmd} {' '.join(rest)}",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
