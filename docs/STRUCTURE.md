@@ -1,4 +1,4 @@
-# Структура проекта shav (3.0.1)
+# Структура проекта shav (4.0.0)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
@@ -14,7 +14,8 @@ shav/
 │   ├── quarantine.sh     карантин: QMOV/manifest.db/restore/purge (sh-связка)
 │   ├── report.awk        вывод ядра скана → JSON / jsonl / порог --fail-on
 │   ├── ed25519.py        подпись и проверка базы (RFC 8032, только stdlib)
-│   └── clamav2shav.py    импорт баз ClamAV (.hsb/.hdb/.ndb/.nsb)
+│   ├── clamav2shav.py    импорт баз ClamAV (.hsb/.hdb/.ndb/.nsb)
+│   └── dbsources.py      открытые источники: загрузка, парсеры, сборка базы
 ├── core-py/shav-core-py  ядро Python → bin/shav-core-py (скан по умолчанию, сеть)
 ├── core-rs/src/main.rs   ядро Rust → bin/shav-scan (быстрый скан)
 ├── core-cpp/core.cpp     ядро базы C++17 → bin/shav-db

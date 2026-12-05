@@ -1,4 +1,4 @@
-# shav 3.0.1 — собственный антивирус
+# shav 4.0.0 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -26,9 +26,11 @@ shav-gui                    # графический интерфейс (GTK3)
 ## CLI
 ```
 shav scan <путь> [--quarantine] [--progress]     сканировать
+shav scan <путь> --jobs 4 --incremental FILE     параллельно и по изменениям
 shav check <файл>                                один файл
 shav db info | add-hash | add-sig | add-name | update
-shav db verify | stats | delta | dedup | rollback | keygen | sign
+shav db build --src DIR | verify | stats | delta | dedup | rollback | keygen | sign
+shav net sources | doctor [URL] | update | fetch | build
 shav quarantine list | restore <id> | purge
 shav stats [--json] · conf list|get|set · update-check [--json]
 shav selftest | doctor | tui | gui | forge | engine | version
@@ -107,7 +109,22 @@ shav import-clamav ~/clam/*.hsb ~/clam/*.ndb --severity high --merge
 ```
 Ключи `conf/shav.conf`: `db_update_mirrors`, `db_update_pubkey` (hex64),
 `notify_cmd` / `notify_on` (текст в `$SHAV_NOTIFY_MSG`), `engine_default`,
-`scan_heuristics` (entropy/elf/zip/tar/dbl), `scan_cache`.
+`scan_heuristics` (entropy/elf/zip/tar/dbl/pe/script/zipbomb), `scan_cache`.
+
+## Открытые источники (4.0.0)
+`lib/dbsources.py` собирает базу из открытых наборов: ClamAV (`main`, `daily`,
+`bytecode` — `.cvd`/`.cld` и распакованные `.hdb/.hsb/.ndb/.mdb`), MalwareBazaar,
+ThreatFox, URLhaus, Feodo Tracker, OpenPhish.
+```sh
+shav net sources                       # что умеем и откуда качать
+shav net doctor                        # HEAD-проверка адресов и зеркал (код, мс, размер)
+shav net fetch --src ~/.cache/shav-dbs # скачать сырьё (повторы, докачка, gzip, лимит)
+shav net build --src ~/.cache/shav-dbs # собрать базу: дедуп, лимиты, манифест
+shav db build --src DIR --sign ~/.config/shav/db_sign.key
+```
+Типы сигнатур: `H` sha256 · `M` md5 · `B` байтовый образец (hex/`??`) ·
+`R` regex содержимого · `F` regex имени. Импорт идёт локально: наборы не
+распространяются вместе с shav, соблюдайте лицензии источников.
 
 ## GUI
 `shav-gui` или `shav gui` — одно окно, светлая тема, восемь экранов: Сводка,
@@ -125,10 +142,13 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "3.0.1" && git push
+  && git commit -m "4.0.0" && git push
 ```
 
 ## История изменений
-Полный список — в [CHANGELOG.md](CHANGELOG.md). В 3.0.1 исправлены гонка
-первого запуска, коллизия имён в карантине, восстановление путей с `|` и учёт
-пропущенных файлов.
+Полный список — в [CHANGELOG.md](CHANGELOG.md).
+- **4.0.0** — сеть и открытые источники сигнатур, новые типы сигнатур (md5,
+  байтовые образцы), параллельный и инкрементальный скан, PE/скрипт/zipbomb
+  эвристики, `shav net`.
+- **3.0.1** — аудит: гонка первого запуска, коллизия имён в карантине,
+  восстановление путей с `|`, учёт пропущенных файлов.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 3.0.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.0.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="3.0.1"
+VERSION="4.0.0"
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
 SELF=$0
@@ -151,6 +151,11 @@ shav $VERSION — антивирус: скан (Python по умолчанию, 
   shav db keygen [priv] [pub]                       ключи Ed25519 для подписи базы
   shav db sign <база> [priv]                        подписать базу (.sig рядом)
   shav import-clamav <файлы...> [--severity S] [--merge]  импорт баз ClamAV
+  shav db build [--src DIR] [--out F] [--manifest M]  база из открытых источников
+  shav net doctor [URL] [--json]                    проверить адреса обновления
+  shav net sources [--json]                         открытые источники сигнатур
+  shav net update [--delta] [--offline]             обновить базу (зеркала, повторы)
+  shav net fetch|build [--src DIR]                  скачать сырьё / собрать базу
   shav quarantine list | restore <id> | purge
   shav stats [--json]                               сводка: база, карантин, журнал сканов
   shav conf list | get <ключ> | set <ключ=значение>
@@ -197,7 +202,16 @@ sh_db_update() { # сеть делает ядро Python (bin/shav-core-py net u
   url=$(grep -E '^db_update_url=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
   [ -n "$url" ] || die "обновление выключено — задай db_update_url в $SHAV_CONF"
   _mode=full
-  for _a in "$@"; do case $_a in --delta) _mode=delta ;; esac; done
+  _extra=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --delta) _mode=delta; shift ;;
+      --offline) _extra="$_extra --offline"; shift ;;
+      --retries|--timeout|--max-mb)
+        if [ $# -ge 2 ]; then _extra="$_extra $1 $2"; shift 2; else shift; fi ;;
+      *) shift ;;
+    esac
+  done
   _mir=$(grep -E '^db_update_mirrors=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
   _want=$(grep -E '^db_update_sha256=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2- | tr 'A-F' 'a-f')
   _pk=$(grep -E '^db_update_pubkey=' -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
@@ -205,6 +219,7 @@ sh_db_update() { # сеть делает ядро Python (bin/shav-core-py net u
   [ -n "$_mir" ] && set -- "$@" --mirrors "$_mir"
   [ -n "$_want" ] && set -- "$@" --want "$_want"
   [ -n "$_pk" ] && set -- "$@" --pubkey "$_pk"
+  [ -n "$_extra" ] && set -- "$@" $_extra
   "${PYTHON:-python3}" "$_pyc" net update "$@"
 }
 
@@ -335,6 +350,53 @@ sh_import_clamav() {
   command -v python3 >/dev/null 2>&1 || die "import-clamav: нужен python3"
   [ -f "$APP/lib/clamav2shav.py" ] || die "нет $APP/lib/clamav2shav.py"
   python3 "$APP/lib/clamav2shav.py" "$@"
+}
+
+# --- 4.0.0: открытые источники и сеть ---
+sh_dbsources() { # <подкоманда> [аргументы] — модуль lib/dbsources.py
+  _ds="$APP/lib/dbsources.py"
+  [ -f "$_ds" ] || die "нет $_ds — переустанови shav"
+  command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для источников базы"
+  "${PYTHON:-python3}" "$_ds" "$@"
+}
+
+sh_db_build() { # сборка базы из открытых источников в $DBFILE
+  _hasout=0
+  for _a in "$@"; do case $_a in --out|--out=*) _hasout=1 ;; esac; done
+  [ -d "${SHAV_STATE:-}" ] && mkdir -p -- "$SHAV_STATE" 2>/dev/null || :
+  if [ "$_hasout" = 0 ] && [ -f "$DBFILE" ]; then
+    cp -p -- "$DBFILE" "$DBFILE.bak" 2>/dev/null || :
+  fi
+  if [ "$_hasout" = 0 ]; then
+    sh_dbsources build --out "$DBFILE" "$@"
+  else
+    sh_dbsources build "$@"
+  fi
+}
+
+sh_net() { # net doctor|sources|update|fetch|build
+  _sub=${1:-doctor}; [ $# -gt 0 ] && shift
+  case $_sub in
+    doctor)
+      _url=""
+      if [ $# -gt 0 ]; then
+        case $1 in -*) ;; *) _url=$1; shift ;; esac
+      fi
+      _pyc="$APP/bin/shav-core-py"
+      [ -f "$_pyc" ] || _pyc="$APP/core-py/shav-core-py"
+      [ -n "$_url" ] || _url=$(conf_get db_update_url "")
+      [ -n "$_url" ] || die "net doctor: укажи URL или задай db_update_url в $SHAV_CONF"
+      _mir=$(conf_get db_update_mirrors "")
+      set -- --url "$_url"
+      [ -n "$_mir" ] && set -- "$@" --mirrors "$_mir"
+      "${PYTHON:-python3}" "$_pyc" net doctor "$@"
+      ;;
+    sources) sh_dbsources list "$@" ;;
+    update)  sh_db_update "$@" ;;
+    fetch)   sh_dbsources fetch "$@" ;;
+    build)   sh_db_build "$@" ;;
+    *) die "net: doctor | sources | update | fetch | build" ;;
+  esac
 }
 
 sh_notify() { # $1 — угроз, $2 — текст; шлёт через notify_cmd (конфиг), текст в $SHAV_NOTIFY_MSG
@@ -686,9 +748,13 @@ case $cmd in
       add-sig) sh_db_add R "$@"; exit $? ;;
       add-name) sh_db_add F "$@"; exit $? ;;
       update) sh_db_update "$@"; exit $? ;;
+      build) sh_db_build "$@"; exit $? ;;
       dedup) sh_db_dedup ;;
-      *) die "db: info | add-hash | add-sig | add-name | update | dedup (stats/verify/rollback/delta/keygen/sign — отдельно)" ;;
+      *) die "db: info | add-hash | add-sig | add-name | update | build | dedup (stats/verify/rollback/delta/keygen/sign — отдельно)" ;;
     esac ;;
+
+  net)
+    sh_net "$@"; exit $? ;;
 
   *)
     usage >&2
