@@ -1,9 +1,23 @@
-# quarantine.sh — карантин shav 3.0.0: связующая sh-логика, ядрам не свойственна.
+# quarantine.sh — карантин shav 3.0.1: связующая sh-логика, ядрам не свойственна.
 # Протокол связки: quarantine_add печатает "QMOV\t<файл>\t<id>" в stdout (попадает
 # в отчёт), сообщения — в stderr; list печатает "QITEM\t<id>\t<оригинал>\t<имя>\t<когда>"
 # (TUI разбирает строки QITEM).
 QU_DIR=${QU_DIR:-"${SHAV_STATE:?}/quarantine"}
 QU_MANIFEST="$QU_DIR/manifest.db"
+
+# qu_parse «id|оригинал|угроза|когда» -> qid/qorig/qsig/qwhen.
+# Оригинал может содержать "|", поэтому поля справа отрезаются от конца строки.
+qu_parse() {
+  qrow=$1
+  qid=${qrow%%|*}
+  qrest=${qrow#*|}
+  [ "$qrest" != "$qrow" ] || { qorig=""; qsig=""; qwhen=""; return 1; }
+  qwhen=${qrest##*|}
+  qrest=${qrest%|*}
+  qsig=${qrest##*|}
+  qorig=${qrest%|*}
+  return 0
+}
 
 quarantine_add() { # <файл> <имя угрозы>
   f=$1; sig=${2:-unknown}
@@ -27,7 +41,8 @@ cmd_quarantine() {
       if [ -r "$QU_MANIFEST" ] && grep -q . "$QU_MANIFEST"; then
         while IFS= read -r row; do
           [ -n "$row" ] || continue
-          printf 'QITEM\t%s\n' "$(printf '%s' "$row" | tr '|' '\t')"
+          qu_parse "$row" || continue
+          printf 'QITEM\t%s\t%s\t%s\t%s\n' "$qid" "$qorig" "$qsig" "$qwhen"
         done < "$QU_MANIFEST"
       else
         echo "карантин пуст"
@@ -38,9 +53,11 @@ cmd_quarantine() {
       [ -n "$id" ] || { echo "shav: quarantine restore: укажи id" >&2; return 2; }
       [ -r "$QU_MANIFEST" ] || { echo "shav: карантин пуст" >&2; return 1; }
       orig=""
-      while IFS='|' read -r qid rorig _rs _rw; do
+      while IFS= read -r row; do
+        qu_parse "$row" || continue
         [ "$qid" = "$id" ] || continue
-        orig=$rorig; break
+        orig=$qorig
+        break
       done < "$QU_MANIFEST"
       [ -n "$orig" ] || { echo "shav: не найдено в карантине: $id" >&2; return 1; }
       mkdir -p -- "$(dirname -- "$orig")" 2>/dev/null || :

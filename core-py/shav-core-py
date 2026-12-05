@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# core-py/shav-core-py — shav 3.0.0: ФЛАГМАНСКОЕ ядро (Python 3, только stdlib).
+# core-py/shav-core-py — shav 3.0.1: ФЛАГМАНСКОЕ ядро (Python 3, только stdlib).
 #
 # РОЛЬ В ПРОЕКТЕ (см. obsidian: «Ядро Python», docs/STRUCTURE.md)
 #   С 3.0.0 это ядро скана ПО УМОЛЧАНИЮ (conf: engine_default=py) и единственное
@@ -56,7 +56,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-SHAV_VERSION = "3.0.0"
+SHAV_VERSION = "3.0.1"
 UA = f"shav-net/{SHAV_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -345,14 +345,31 @@ def qmove(path, o):
     перенос в карантин, строка QMOV для совместимого манифеста связки.
     Связка при обычном скане делает карантин САМА (lib/quarantine.sh) —
     --quarantine ей не передаётся, конфликтов нет."""
-    base = os.path.basename(path)
-    qid = f"{int(time.time())}-{base}"
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(path)) or "file"
+    ts = int(time.time())
+    qid = f"{ts}-{base}"
     dst = os.path.join(o.qu_dir, qid)
+    n = 0
+    while os.path.exists(dst):
+        n += 1
+        qid = f"{ts}-{base}-{n}"
+        dst = os.path.join(o.qu_dir, qid)
     try:
-        os.chmod(path, 0o000)
         os.replace(path, dst)
     except OSError:
-        return
+        try:
+            shutil.copy2(path, dst)
+            os.unlink(path)
+        except OSError:
+            try:
+                os.unlink(dst)
+            except OSError:
+                pass
+            return
+    try:
+        os.chmod(dst, 0o000)
+    except OSError:
+        pass
     print(f"QMOV\t{path}\t{dst}")
 
 
@@ -531,13 +548,13 @@ def scan_file(path, db, o, st):
             st.threats += len(finds)
             return
 
-    st.scanned += 1
     hexd, findings = check_signatures(path, size, db, o)
     if hexd is None:
         st.skipped += 1
         if o.progress:
             print(f"SKIP\t{path}\tне читается")
         return
+    st.scanned += 1
     findings = heuristics(path, size, findings)
     for name, sev, typ, det in findings:
         emit_threat(path, name, sev, typ, det)

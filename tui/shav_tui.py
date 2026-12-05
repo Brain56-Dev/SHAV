@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tui/shav_tui.py — shav TUI 3.0.0: современный curses-интерфейс, только stdlib.
+# tui/shav_tui.py — shav TUI 3.0.1: современный curses-интерфейс, только stdlib.
 #
 # АРХИТЕКТУРА (для будущих разработчиков):
 #   Часть 1 (этот файл): пути, конфиг-хелперы, темы, глифы, утилиты.
@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"

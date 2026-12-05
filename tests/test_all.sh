@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_all.sh — тест-сьют shav 3.0.0: ed25519, ClamAV, ядро базы (дельты),
+# tests/test_all.sh — тест-сьют shav 3.0.1: ed25519, ClamAV, ядро базы (дельты),
 # selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
 set -eu
 cd "$(dirname "$0")/.."
@@ -142,9 +142,8 @@ bin/shav-core-py selftest --db db/signatures.db | grep -q 'RESULT.OK' || fail "s
 
 echo "== 12. Ядро по умолчанию: engine_default"
 grep -E '^engine_default=' conf/shav.conf | grep -q '=py' || fail "conf: engine_default=py"
-core=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["core"])' < <(./shav scan "$T/e.txt" --json 2>/dev/null) || true)
-echo "   дефолт (py): ядро $core"
 core=$(./shav scan "$T/e.txt" --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["core"])')
+echo "   дефолт (py): ядро $core"
 [ "$core" = "py" ] || fail "дефолтное ядро не py ($core)"
 sed -i "s|^engine_default=.*|engine_default=custom:$FRG/minif.py|" "$T/shav.conf"
 core=$(./shav scan "$T/e.txt" --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["core"])')
@@ -180,5 +179,31 @@ if python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository im
 else
   echo "!! GUI-тест пропущен (нет python3-gi/Gtk3 или xvfb-run)"
 fi
+
+echo "== 15. Регрессии: гонка первого запуска и коллизия карантина"
+RACE="$T/race"; mkdir -p "$RACE"
+for i in 1 2 3 4 5 6; do
+  HOME="$RACE" ./shav version >/dev/null 2>"$RACE/e$i" &
+done
+wait || true
+if grep -q 'File exists' "$RACE"/e* 2>/dev/null; then fail "гонка первого запуска"; fi
+echo "   гонка первого запуска: без ошибок"
+COLL="$T/coll"; mkdir -p "$COLL/a" "$COLL/b" "$COLL/q"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$COLL/a/evil.txt"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$COLL/b/evil.txt"
+./bin/shav-core-py scan --db db/signatures.db --quar-dir "$COLL/q" --quarantine --heur none \
+  "$COLL/a" "$COLL/b" > "$COLL/out" 2>/dev/null || true
+[ "$(grep -c '^QMOV' "$COLL/out" || true)" = 2 ] || fail "карантин: не 2 QMOV"
+[ "$(find "$COLL/q" -type f | wc -l)" = 2 ] || fail "карантин: файлы перезаписаны"
+echo "   коллизия карантина: два файла сохранены"
+PIPE="$T/pipe|name.txt"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$PIPE"
+rc=0; ./shav scan "$PIPE" --quarantine >/dev/null 2>&1 || rc=$?
+[ "$rc" = 1 ] || fail "карантин пути с |: код $rc"
+QID2=$(./shav quarantine list | awk -F'\t' '$1=="QITEM"{print $2; exit}')
+[ -n "$QID2" ] || fail "карантин пути с |: нет id"
+./shav quarantine restore "$QID2" >/dev/null || fail "карантин пути с |: restore"
+[ -e "$PIPE" ] || fail "карантин пути с |: файл не вернулся"
+echo "   путь с |: восстановлен"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

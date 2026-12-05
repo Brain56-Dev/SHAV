@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 3.0.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 3.0.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="3.0.0"
+VERSION="3.0.1"
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
 SELF=$0
@@ -45,11 +45,16 @@ DBFILE="$SHAV_DB/signatures.db"
 # --- первый запуск: сеем конфиг и базу, существующее не трогаем
 mkdir -p -- "$(dirname -- "$SHAV_CONF")" "$SHAV_DB" "$SHAV_STATE/quarantine" "$SHAV_STATE/logs" 2>/dev/null || :
 if [ ! -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
-  cp -- "$APP/conf/shav.conf" "$SHAV_CONF"
+  cp -n -- "$APP/conf/shav.conf" "$SHAV_CONF" 2>/dev/null || :
 fi
 if [ ! -f "$DBFILE" ]; then
   for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do
-    if [ -r "$seed" ]; then cp -- "$seed" "$DBFILE"; break; fi
+    if [ -r "$seed" ]; then cp -n -- "$seed" "$DBFILE" 2>/dev/null || :; break; fi
+  done
+fi
+if [ ! -f "$DBFILE" ]; then
+  for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do
+    if [ -r "$seed" ]; then cp -n -- "$seed" "$DBFILE" 2>/dev/null || :; break; fi
   done
 fi
 
@@ -416,8 +421,8 @@ sh_scan() {
   while IFS= read -r _fp; do
     [ -n "$_fp" ] && shav_emit scan_file "$_fp"
   done < "$_tmpd/files"
-  awk -F'\t' '$1=="THREAT"{print $2"|"$3"|"$4"|"$5"|"$6}' "$_tmpd/out" 2>/dev/null | awk -F'|' '!seen[$1]++' > "$_tmpd/finds" || :
-  while IFS='|' read -r _tp _tn _ts _tt _td; do
+  awk -F'\t' '$1=="THREAT"' "$_tmpd/out" 2>/dev/null | awk -F'\t' '!seen[$2]++' > "$_tmpd/finds" || :
+  while IFS="$(printf '\t')" read -r _tag _tp _tn _ts _tt _td; do
     [ -n "$_tp" ] || continue
     shav_emit on_detect "$_tp" "$_tn" "$_ts" "$_tt" "$_td"
     if [ "$_quar" = 1 ]; then quarantine_add "$_tp" "$_tn" >> "$_tmpd/out" || :; fi
