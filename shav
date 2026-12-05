@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.0.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.1.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.0.0"
+VERSION="4.1.0"
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
 SELF=$0
@@ -186,6 +186,10 @@ sh_db_add() {
     *) die "внутренняя ошибка: тип $t" ;;
   esac
   case $sev in low|medium|high|critical) ;; *) die "severity: low|medium|high|critical" ;; esac
+  if db_is_sqlite; then
+    sh_dbstore add "$DBFILE" "$t" "$val" "$name" "$sev"
+    return $?
+  fi
   line="$t|$val|$name|$sev"
   if [ -f "$DBFILE" ] && grep -Fxq -- "$line" "$DBFILE"; then
     echo "DBSKIP	$name"
@@ -278,8 +282,67 @@ doctor() {
   echo "журналы:  $SHAV_STATE/logs"
 }
 
+# --- 4.1.0: SQLite-хранилище сигнатур (lib/dbstore.py) ---
+dbstore_py() { printf '%s\n' "$APP/lib/dbstore.py"; }
+
+db_is_sqlite() { # [файл] — SQLite по сигнатуре файла, без внешних утилит
+  _f=${1:-$DBFILE}
+  [ -r "$_f" ] && head -c 16 -- "$_f" 2>/dev/null | grep -q 'SQLite format 3'
+}
+
+sh_dbstore() { # <аргументы dbstore.py>
+  [ -f "$(dbstore_py)" ] || die "нет lib/dbstore.py — переустанови shav"
+  command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "для SQLite-базы нужен python3"
+  "${PYTHON:-python3}" "$(dbstore_py)" "$@"
+}
+
+db_text_view() { # текстовое представление для ядер без sqlite (C++/Конструктор)
+  if db_is_sqlite; then
+    _tv="$DBFILE.txt"
+    if [ ! -f "$_tv" ] || [ "$DBFILE" -nt "$_tv" ]; then
+      sh_dbstore export-text "$DBFILE" --out "$_tv" >/dev/null 2>&1 || :
+    fi
+    printf '%s\n' "$_tv"
+  else
+    printf '%s\n' "$DBFILE"
+  fi
+}
+
+sh_db_migrate() { # migrate [файл] — текст -> SQLite (старая база остаётся .bak)
+  _src=${1:-$DBFILE}
+  [ -r "$_src" ] || die "база не найдена: $_src"
+  if db_is_sqlite "$_src"; then echo "уже SQLite: $_src"; return 0; fi
+  _tmp="$_src.sqlite.tmp"
+  rm -f -- "$_tmp"
+  sh_dbstore migrate "$_src" "$_tmp" || { rm -f -- "$_tmp"; die "миграция не удалась"; }
+  cp -p -- "$_src" "$_src.bak" 2>/dev/null || :
+  mv -- "$_tmp" "$_src"
+  sh_dbstore export-text "$_src" --out "$_src.txt" >/dev/null 2>&1 || :
+  echo "база переведена в SQLite: $_src (текстовая копия: $_src.txt, бэкап: $_src.bak)"
+}
+
+sh_db_export_text() { # export-text [--out F] — текст для C++-ядра и Конструктора
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  if db_is_sqlite; then
+    sh_dbstore export-text "$DBFILE" "$@"
+  else
+    echo "база уже текстовая: $DBFILE"
+    case " $* " in *" --out "*) ;; esac
+  fi
+}
+
+sh_db_vacuum() {
+  [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  db_is_sqlite || { echo "база текстовая — vacuum не нужен"; return 0; }
+  sh_dbstore vacuum "$DBFILE"
+}
+
 sh_db_verify() {
   [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  if db_is_sqlite; then
+    sh_dbstore verify "$DBFILE"
+    return $?
+  fi
   _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
   _vf=$(mktemp "${TMPDIR:-/tmp}/shav-verify.XXXXXX")
   _rc=0
@@ -305,12 +368,17 @@ sh_db_verify() {
 
 sh_db_info() {
   [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  if db_is_sqlite; then sh_dbstore info "$DBFILE"; return $?; fi
   _c=$(sh_db_count)
   echo "[*] база: $DBFILE; записей: ${_c%% *}"
 }
 
 sh_db_dedup() {
   [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  if db_is_sqlite; then
+    sh_dbstore dedup "$DBFILE"
+    return $?
+  fi
   _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
   _t=$(mktemp "${TMPDIR:-/tmp}/shav-dedup.XXXXXX")
   "$_dbt" dedup "$DBFILE" "$_t" || { rm -f -- "$_t"; die "dedup не удался"; }
@@ -418,13 +486,16 @@ REPORT_AWK="$APP/lib/report.awk"
 
 run_scan_core() {   # $1 — путь, затем флаги ядра скана
   _sc=$(scan_core) || die "нет ядер скана — bash build.sh или поставь python3"
+  _dbf="$DBFILE"
   if [ -n "$_sc" ] && [ "$_sc" = "$(py_core)" ]; then
     # флагманское py-ядро: эвристики и кэш вердиктов (rs/cpp их не знают)
     _h=$(conf_get scan_heuristics "entropy,elf,zip,tar,dbl")
     case $_h in ''|none) ;; *) set -- "$@" --heur "$_h" ;; esac
     [ "$(conf_get scan_cache 1)" = "1" ] && set -- "$@" --cache "$SHAV_STATE/verdicts.cache"
+  else
+    _dbf=$(db_text_view)   # rs-ядро читает только текстовую базу
   fi
-  "$_sc" scan --db "$DBFILE" --quar-dir "$SHAV_STATE/quarantine" "$@"
+  "$_sc" scan --db "$_dbf" --quar-dir "$SHAV_STATE/quarantine" "$@"
   return $?
 }
 
@@ -522,6 +593,19 @@ sh_quarantine_count() {
 }
 
 sh_db_count() {
+  if db_is_sqlite; then
+    _js=$("${PYTHON:-python3}" "$(dbstore_py)" stats "$DBFILE" --json 2>/dev/null) || {
+      echo "0 0 0 0 0 0 0 0"; return 0; }
+    printf '%s' "$_js" | "${PYTHON:-python3}" -c '
+import json, sys
+d = json.load(sys.stdin)
+k = d.get("by_kind") or {}
+s = d.get("severity") or {}
+print(d.get("total", 0), k.get("H", 0), k.get("R", 0), k.get("F", 0),
+      s.get("critical", 0), s.get("high", 0), s.get("medium", 0), s.get("low", 0))
+'
+    return 0
+  fi
   _dbt=$(db_tool) || die "ядро базы не собрано — bash build.sh"
   _o=$("$_dbt" stats "$DBFILE" 2>/dev/null) || { echo "0 0 0 0 0 0 0 0"; return 0; }
   _t=0; _h=0; _r=0; _f=0; _c=0; _hi=0; _m=0; _l=0
@@ -582,6 +666,7 @@ sh_stats() {
 
 sh_db_stats() {
   [ -r "$DBFILE" ] || die "база не найдена: $DBFILE"
+  if db_is_sqlite; then sh_dbstore stats "$DBFILE" "$@"; return $?; fi
   _c=$(sh_db_count)
   _total=${_c%% *}; _r=${_c#* }
   _h=${_r%% *}; _r=${_r#* }
@@ -727,9 +812,12 @@ case $cmd in
 
   selftest)
     _fail=0
-    if _sc=$(scan_core); then "$_sc" selftest --db "$DBFILE" || _fail=1
+    _dbv=$(db_text_view)
+    if _sc=$(scan_core); then
+      if [ "$_sc" = "$(py_core)" ]; then "$_sc" selftest --db "$DBFILE" || _fail=1
+      else "$_sc" selftest --db "$_dbv" || _fail=1; fi
     else echo "[x] ядро скана не собрано (bin/shav-scan) — bash build.sh (нужен rustc)" >&2; _fail=1; fi
-    if _dt=$(db_tool); then "$_dt" selftest --db "$DBFILE" || _fail=1
+    if _dt=$(db_tool); then "$_dt" selftest --db "$_dbv" || _fail=1
     else echo "[x] ядро базы не собрано (bin/shav-db) — bash build.sh" >&2; _fail=1; fi
     if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -x "$APP/bin/shav-core-py" ]; then
       "$APP/bin/shav-core-py" selftest --db "$DBFILE" || _fail=1
@@ -749,8 +837,11 @@ case $cmd in
       add-name) sh_db_add F "$@"; exit $? ;;
       update) sh_db_update "$@"; exit $? ;;
       build) sh_db_build "$@"; exit $? ;;
+      migrate) sh_db_migrate "$@"; exit $? ;;
+      export-text) sh_db_export_text "$@"; exit $? ;;
+      vacuum) sh_db_vacuum ;;
       dedup) sh_db_dedup ;;
-      *) die "db: info | add-hash | add-sig | add-name | update | build | dedup (stats/verify/rollback/delta/keygen/sign — отдельно)" ;;
+      *) die "db: info | add-hash | add-sig | add-name | update | build | migrate | export-text | vacuum | dedup (stats/verify/rollback/delta/keygen/sign — отдельно)" ;;
     esac ;;
 
   net)
