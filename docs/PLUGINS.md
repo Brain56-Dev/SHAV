@@ -278,6 +278,13 @@ shav_on post_scan shav_plugin_prom_on_stop
   процесс загрузит те же плагины).
 - Не полагайтесь на bash-измы (`[[ ]]`, массивы, `local`): связка — POSIX sh,
   плагины могут исполняться `dash`.
+- Не дублируйте имена эвристик ядра (`Heuristic.Double-Ext`,
+  `Heuristic.Script-Base64`, `Heuristic.PE-Packed`, `Heuristic.Zip-Bomb`…):
+  один и тот же файл даст две находки. Своё имя должно описывать то, чего
+  ядро не проверяет, — так сделаны `Heuristic.Shebang-Anomaly`,
+  `Heuristic.Curl-Pipe-Script`, `Policy.Setuid-Unusual`.
+- Плагины детекта работают на `scan_file`, а он приходит только с
+  `--progress`; не рассчитывайте на него в обычном скане.
 
 ## 11. Совместимость с API 1
 
