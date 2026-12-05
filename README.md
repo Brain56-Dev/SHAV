@@ -1,4 +1,4 @@
-# shav 3.0.0 — собственный антивирус
+# shav 3.0.1 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -125,5 +125,10 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "3.0.0" && git push
+  && git commit -m "3.0.1" && git push
 ```
+
+## История изменений
+Полный список — в [CHANGELOG.md](CHANGELOG.md). В 3.0.1 исправлены гонка
+первого запуска, коллизия имён в карантине, восстановление путей с `|` и учёт
+пропущенных файлов.
