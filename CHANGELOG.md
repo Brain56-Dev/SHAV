@@ -1,5 +1,59 @@
 # История изменений shav
 
+## 4.3.0 — 2026-12-06
+
+Плагины API 2 (30 новых), документация для разработчиков и wiki.
+
+### Плагины: API 2
+- Метаданные в шапке: `name`, `version`, `api`, `description`, `tags` —
+  читаются без запуска кода.
+- События: `init`, `scan_start <путь>`, `scan_file`, `on_detect`,
+  `on_quarantine <файл> <id> <имя> <опасность>`, `post_scan`.
+- Хелперы: `shav_log`, `shav_cfg`, `shav_have`, `shav_notify`, `shav_json_str`
+  (`shav_detect` — как раньше).
+- Каждый обработчик выполняется в подоболочке: падение или `cd` плагина не
+  ломает связку и переменные скана.
+- Пользовательский каталог `${SHAV_PLUGINS:-~/.local/share/shav/plugins}`
+  перекрывает системные плагины по `name`.
+- Отладка: `SHAV_PLUGIN_TIMING=1` пишет время каждого хука в
+  `logs/hook_times.log`; `SHAV_PLUGIN_DEBUG=1` включает `event_trace`.
+
+### Команда `shav plugin`
+- `list [--json]` — каталог с версиями, API, состоянием, источником;
+- `info <id>` — метаданные, файл, подписки на события, размер;
+- `on|off <id>` — включение без удаления файла (`$SHAV_STATE/plugins/disabled`);
+- `doctor` — каталоги, старый API, дубли имён, права на запись;
+- `path` — системный и пользовательский каталоги.
+
+### Каталог: 30 новых плагинов (всего 32)
+- Журналы: `jsonl_log`, `csv_report`, `audit_trail`, `severity_counter`,
+  `session_timer`, `event_trace`.
+- Уведомления: `notify_desktop`, `terminal_bell`, `telegram_alert`,
+  `slack_alert`, `webhook_post`, `mail_alert`, `dedupe_alert`, `rate_limit`.
+- Отчёты: `report_md`, `report_html`, `summary_file`, `top_threats`,
+  `per_dir_stats`, `summary_stderr`.
+- Политики: `auto_quarantine` (выкл.), `backup_quarantine` (выкл.),
+  `scan_lock`, `alert_marker`, `disk_space_guard`.
+- Интеграции: `prometheus_metrics`, `nagios_status`, `systemd_journal` (выкл.),
+  `syslog_forward` (выкл.), `plugin_selfcheck`.
+- Плагины, которым нужен внешний сервис, молчат без настройки; журнальные
+  проверяют сокет и работают под `timeout`, чтобы не блокировать скан.
+
+### Документация
+- `docs/DEVELOPERS.md` — архитектура, протокол ядер, база (текст и SQLite),
+  сеть, каталоги состояния, карантин, сборка, тесты, релиз, отладка.
+- `docs/PLUGINS.md` — руководство по плагинам: события, хелперы, рецепты,
+  отладка, производительность, миграция с API 1.
+- `plugins/README.md` — каталог 32 плагинов и таблица настроек.
+- Wiki GitHub: страницы Home, Getting-Started, Architecture, Core-Protocol,
+  Signature-Database, Network-and-Sources, Plugin-API, Plugin-Catalog,
+  Development-and-Tests, Release-Process.
+
+### Тесты
+- Секция 19: 32 плагина, `list --json`, `info`, `on/off`, срабатывание хуков,
+  JSONL/CSV-журналы, отчёты MD/HTML, метрики, `SHAV_NO_PLUGINS`,
+  `SHAV_PLUGIN_TIMING`, пользовательский каталог.
+
 ## 4.2.0 — 2026-12-05
 
 TUI: цветной статус-бар и подробная сводка.

@@ -717,7 +717,7 @@ int main(int argc, char **argv) {
   auto t0 = std::chrono::steady_clock::now();
 
   if (cmd == "version") {
-    std::cout << "shav-forge-cpp 4.2.0\n";
+    std::cout << "shav-forge-cpp 4.3.0\n";
     return 0;
   }
   if (cmd == "selftest") return selftest(o);

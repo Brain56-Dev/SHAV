@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# lib/dbsources.py — shav 4.2.0: открытые источники сигнатур и сборка базы.
+# lib/dbsources.py — shav 4.3.0: открытые источники сигнатур и сборка базы.
 #
 # РОЛЬ: единственное место, где shav знает, ОТКУДА брать сигнатуры.
 #   Скачивает наборы (ClamAV, abuse.ch и др.), разбирает их в строки shav и
@@ -45,7 +45,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-SHAV_VERSION = "4.2.0"
+SHAV_VERSION = "4.3.0"
 UA = f"shav-dbsources/{SHAV_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
 
