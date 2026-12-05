@@ -6,3 +6,4 @@ __pycache__/
 *.tar.gz
 /dist/
 RELEASE_NOTES.md
+.dbsrc/
