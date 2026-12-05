@@ -1,4 +1,4 @@
-# shav 4.0.0 — собственный антивирус
+# shav 4.1.0 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -142,11 +142,14 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "4.0.0" && git push
+  && git commit -m "4.1.0" && git push
 ```
 
 ## История изменений
 Полный список — в [CHANGELOG.md](CHANGELOG.md).
+- **4.1.0** — база сигнатур переехала в SQLite (`lib/dbstore.py`): индексы,
+  миграция из текста и обратная выгрузка, `shav db migrate|export-text|vacuum`,
+  чтение sqlite прямо ядром скана.
 - **4.0.0** — сеть и открытые источники сигнатур, новые типы сигнатур (md5,
   байтовые образцы), параллельный и инкрементальный скан, PE/скрипт/zipbomb
   эвристики, `shav net`.

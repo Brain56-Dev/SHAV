@@ -1,5 +1,34 @@
 # История изменений shav
 
+## 4.1.0 — 2026-12-05
+
+База сигнатур переехала в SQLite.
+
+### Хранилище (`lib/dbstore.py`)
+- Схема: `meta(key,value)` + `sigs(kind,value,name,severity,source,added)` с
+  `UNIQUE(kind,value)` и индексами по типу, имени, severity и источнику.
+  WAL, `PRAGMA optimize`, vacuum.
+- Поля стали столбцами: символ `|` внутри regex больше не ломает разбор,
+  дедупликация идёт ограничением БД, а не перебором.
+- Миграция `migrate` (текст → SQLite), `export-text` (обратно, для C++-ядра и
+  ядер Конструктора), `text-view`, `build`.
+- Команды: `version/info/count/stats/verify/dedup/add/migrate/export-text/
+  delta/apply/text-view/build/vacuum`.
+- `stats --json`: по типам, severity, источникам, метаданным и страницам.
+
+### Интеграция
+- `shav db info|stats|verify|add-*|dedup|count` сами выбирают обработчик по
+  формату файла; добавлены `shav db migrate`, `export-text`, `vacuum`.
+- Ядро скана читает SQLite напрямую (`load_db` определяет формат по сигнатуре
+  файла), C++-ядру и ядрам Конструктора связка автоматически отдаёт текстовую
+  выгрузку (`$DBFILE.txt`).
+- Первый запуск и поставка по-прежнему на текстовой базе: миграция — по
+  желанию, одной командой.
+
+### Тесты
+- Секция 17: миграция, verify, stats --json, add и дедупликация, скан по
+  sqlite-базе (sha256 + md5), export-text, маршрутизация `shav db`.
+
 ## 4.0.0 — 2026-12-05
 
 Глобальное обновление: сеть, открытые источники сигнатур и ядро скана.
