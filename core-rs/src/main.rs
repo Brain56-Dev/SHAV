@@ -1,4 +1,4 @@
-// core-rs/src/main.rs — shav 3.0.1: ядро СКАНА (Rust, только stdlib).
+// core-rs/src/main.rs — shav 4.0.0: ядро СКАНА (Rust, только stdlib).
 #![allow(dead_code)]
 // Роли: скан здесь; база — core-cpp (bin/shav-db); карантин/сеть/события — sh-связка пускача.
 // Компоненты: sha256, mini-regex (NFA/Pike VM), база сигнатур, сканер, карантин, selftest.
@@ -1047,7 +1047,7 @@ fn main() {
 
     match cmd.as_str() {
         "version" => {
-            println!("shav-scan 3.0.1");
+            println!("shav-scan 4.0.0");
         }
         "selftest" => {
             if !MOD_SELFTEST { err_out("selftest: модуль отключён в этом ядре"); exit(2); }

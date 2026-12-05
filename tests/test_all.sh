@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_all.sh — тест-сьют shav 3.0.1: ed25519, ClamAV, ядро базы (дельты),
+# tests/test_all.sh — тест-сьют shav 4.0.0: ed25519, ClamAV, ядро базы (дельты),
 # selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
 set -eu
 cd "$(dirname "$0")/.."
@@ -205,5 +205,55 @@ QID2=$(./shav quarantine list | awk -F'\t' '$1=="QITEM"{print $2; exit}')
 ./shav quarantine restore "$QID2" >/dev/null || fail "карантин пути с |: restore"
 [ -e "$PIPE" ] || fail "карантин пути с |: файл не вернулся"
 echo "   путь с |: восстановлен"
+
+echo "== 16. 4.0.0: открытые источники, md5/байтовые образцы, потоки, инкремент"
+DSRC="$T/dbsrc"; mkdir -p "$DSRC"
+printf '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f:68:Eicar-Sha\n' > "$DSRC/clamav-main.hsb"
+printf '44d88612fea8a8f36de82e1278abb02f:68:Eicar-Md5\n' > "$DSRC/clamav-daily.hdb"
+printf 'Test.Byte:0:*:58354f2150254041505b345c505a\n' > "$DSRC/custom.ndb"
+printf '#\nhttps://evil.example/bad.exe\n' > "$DSRC/urlhaus.csv"
+python3 lib/dbsources.py build --src "$DSRC" --out "$T/big.db" \
+  --manifest "$T/big.json" >/dev/null 2>&1 || fail "dbsources build"
+grep -q '^H|275a' "$T/big.db" || fail "dbsources: нет sha256"
+grep -q '^M|44d88612' "$T/big.db" || fail "dbsources: нет md5"
+grep -q '^B|58354f21' "$T/big.db" || fail "dbsources: нет байтового образца"
+grep -q '^R|evil\\.example' "$T/big.db" || fail "dbsources: нет URL-сигнатуры"
+python3 -c "import json,sys;d=json.load(open('$T/big.json'));sys.exit(0 if d['total']>=4 else 1)" \
+  || fail "dbsources: манифест неполный"
+python3 lib/dbsources.py audit --db "$T/big.db" >/dev/null || fail "dbsources audit"
+M40="$T/t40"; mkdir -p "$M40"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$M40/eicar.txt"
+printf 'clean text\n' > "$M40/clean.txt"
+bin/shav-core-py scan --db "$T/big.db" --heur none "$M40" > "$T/o1" 2>&1 || true
+grep -q 'Eicar-Sha' "$T/o1" || fail "4.0.0: sha256-сигнатура не сработала"
+grep -q 'Eicar-Md5' "$T/o1" || fail "4.0.0: md5-сигнатура не сработала"
+grep -q 'Test.Byte' "$T/o1" || fail "4.0.0: байтовый образец не сработал"
+bin/shav-core-py scan --db "$T/big.db" --heur none --jobs 4 "$M40" > "$T/o2" 2>&1 || true
+[ "$(grep -c '^THREAT' "$T/o1")" = "$(grep -c '^THREAT' "$T/o2")" ] \
+  || fail "4.0.0: --jobs меняет число находок"
+bin/shav-core-py scan --db "$T/big.db" --heur none --incremental "$T/st.json" "$M40" >/dev/null 2>&1 || true
+bin/shav-core-py scan --db "$T/big.db" --heur none --incremental "$T/st.json" "$M40" > "$T/o3" 2>&1 || true
+grep -q 'scanned=0' "$T/o3" || fail "4.0.0: инкрементальный скан не пропустил неизменённые"
+bin/shav-core-py net doctor --url "file://$T/big.db" >/dev/null 2>&1 \
+  || fail "4.0.0: net doctor падает"
+P40="$T/t40pe"; mkdir -p "$P40"
+python3 - "$P40" <<'PYEOF3'
+import random, sys
+random.seed(7)
+head = bytearray(b"MZ" + b"\x00" * 0x3a) + b"PE\0\0"
+head += (0x8664).to_bytes(2, "little") + (2).to_bytes(2, "little")
+head += b"\x00" * 12 + (0xe0).to_bytes(2, "little") + (0x22).to_bytes(2, "little")
+head += b"\x00" * (0xe0 - 2)
+for nm in (b"UPX0\0\0\0\0", b"UPX1\0\0\0\0"):
+    head += nm + (0x1000).to_bytes(4, "little") + (0x1000).to_bytes(4, "little")
+    head += (0x1000).to_bytes(4, "little") + (0x1000).to_bytes(4, "little")
+    head += b"\x00" * 12
+body = bytes(random.getrandbits(8) for _ in range(6000))
+body += b"VirtualAllocEx\x00WriteProcessMemory\x00CreateRemoteThread\x00"
+open(sys.argv[1] + "/packed.exe", "wb").write(bytes(head) + body)
+PYEOF3
+bin/shav-core-py scan --db "$T/big.db" --heur pe "$P40" > "$T/o4" 2>&1 || true
+grep -q 'Heuristic.PE-Packed' "$T/o4" || fail "4.0.0: PE-эвристика не сработала"
+echo "   источники, md5/образцы, --jobs, инкремент, PE — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
