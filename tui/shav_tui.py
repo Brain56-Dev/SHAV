@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tui/shav_tui.py — shav TUI 4.1.0: современный curses-интерфейс, только stdlib.
+# tui/shav_tui.py — shav TUI 4.2.0: современный curses-интерфейс, только stdlib.
 #
 # АРХИТЕКТУРА (для будущих разработчиков):
 #   Часть 1 (этот файл): пути, конфиг-хелперы, темы, глифы, утилиты.
@@ -15,11 +15,11 @@
 #
 # Запуск: shav-tui [--theme midnight] [--smoke] [--count-actions] [--list-actions]
 # Лицензия: MIT
-import curses, locale, os, sys, time, json, glob, subprocess, select, re
+import curses, locale, os, sys, time, json, glob, subprocess, select, re, threading
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"
@@ -112,22 +112,155 @@ def fuzzy(needle, hay):
         prev, pos = i, i + 1
     return score
 
+SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+def db_is_sqlite(path=None):
+    """База в SQLite? Определяем по сигнатуре файла, без внешних утилит."""
+    p = path or DBF
+    try:
+        with open(p, "rb") as f:
+            return f.read(16) == SQLITE_MAGIC
+    except OSError:
+        return False
+
+
 def load_db_rows():
-    """Строки базы: тип H/R/F, значение (средняя часть, '|' бывает в regex),
-    severity и имя — два ПОСЛЕДНИХ поля (резка с конца, как в ядрах)."""
+    """Строки базы: тип, значение, severity и имя. Понимает SQLite (4.1+) и
+    текстовый формат (H/M/B/R/F, два последних поля — имя и severity)."""
     rows = []
+    if db_is_sqlite():
+        try:
+            import sqlite3
+            c = sqlite3.connect("file:%s?mode=ro" % DBF, uri=True, timeout=5)
+            try:
+                for kind, val, name, sev in c.execute(
+                        "SELECT kind, value, name, severity FROM sigs"):
+                    rows.append({"typ": kind, "val": val or "",
+                                 "sev": sev or "?", "name": name or ""})
+            finally:
+                c.close()
+        except Exception:
+            pass
+        return rows
     try:
         with open(DBF, encoding="utf-8", errors="replace") as f:
             for ln in f:
                 s = ln.rstrip("\n")
                 if not s or s.startswith("#"): continue
                 p = s.split("|")
-                if len(p) < 3 or p[0] not in ("H", "R", "F"): continue
+                if len(p) < 3 or p[0] not in ("H", "M", "B", "R", "F"): continue
                 typ = p[0]; name = p[-1]; sev = p[-2] if p[-2] in SEVS else ""
                 val = "|".join(p[1:-1]) if sev else "|".join(p[1:])
                 rows.append({"typ": typ, "val": val, "sev": sev or "?", "name": name})
     except OSError: pass
     return rows
+
+
+def db_meta():
+    """Короткая сводка базы для статус-бара и Сводки: формат, записей, размер."""
+    try:
+        size = os.path.getsize(DBF)
+    except OSError:
+        size = 0
+    fmt = "SQLite" if db_is_sqlite() else "текст"
+    return {"fmt": fmt, "size": size, "sqlite": fmt == "SQLite"}
+
+
+def db_count():
+    """Число сигнатур без выгрузки всех строк (SQLite — COUNT(*))."""
+    if db_is_sqlite():
+        try:
+            import sqlite3
+            c = sqlite3.connect("file:%s?mode=ro" % DBF, uri=True, timeout=5)
+            try:
+                return int(c.execute("SELECT COUNT(*) FROM sigs").fetchone()[0])
+            finally:
+                c.close()
+        except Exception:
+            return 0
+    n = 0
+    try:
+        with open(DBF, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                s = ln.strip()
+                if s and not s.startswith("#"):
+                    n += 1
+    except OSError:
+        pass
+    return n
+
+
+def num(n):
+    """Число с пробелами: 1234567 -> '1 234 567' (для счётчиков, не байт)."""
+    try:
+        return "{:,}".format(int(n)).replace(",", " ")
+    except (TypeError, ValueError):
+        return str(n)
+
+
+def sev_counts(findings):
+    """Счётчики severity по находкам сессии (для цвета статус-бара)."""
+    c = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    for f in findings or []:
+        s = (f.get("sev") or "").lower()
+        if s in c:
+            c[s] += 1
+    return c
+
+
+def overall_role(counts):
+    """Цвет статуса: зелёный — чисто, жёлтый — незначительные, красный — критично."""
+    if counts.get("critical") or counts.get("high"):
+        return "err"
+    if counts.get("medium") or counts.get("low"):
+        return "warn"
+    return "ok"
+
+
+def upd_cache_path():
+    return os.path.join(STATE, "update_check.json")
+
+
+def upd_cached():
+    """Последний известный результат проверки обновлений (не ходит в сеть)."""
+    try:
+        with open(upd_cache_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return bool(d.get("available")), str(d.get("latest") or "")
+    except (OSError, ValueError):
+        return False, ""
+
+
+def spawn_update_check(app):
+    """Фоновая проверка обновлений: TUI не должен ждать сеть."""
+    if getattr(app, "_upd_started", False) or app.headless:
+        return
+    app._upd_started = True
+
+    def run():
+        rc, out = cli(["update-check", "--json"], timeout=25)
+        avail, latest, err = False, "", ""
+        if rc == 0 and "{" in out:
+            try:
+                d = json.loads(out[out.find("{"):out.rfind("}") + 1])
+                latest = str(d.get("available") or "")
+                avail = (d.get("state") == "new")
+            except ValueError as e:
+                err = str(e)
+        elif rc not in (0,):
+            err = out.strip().splitlines()[-1][:120] if out.strip() else "нет ответа"
+        app.upd_available, app.upd_latest = avail, latest
+        try:
+            os.makedirs(STATE, exist_ok=True)
+            with open(upd_cache_path(), "w", encoding="utf-8") as f:
+                json.dump({"available": avail, "latest": latest,
+                           "checked": int(time.time()), "error": err}, f,
+                          ensure_ascii=False)
+        except OSError:
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
 
 def load_quar_rows():
     """Карантин: строки манифеста id|orig|имя|время (терпимо к лишнему)."""
@@ -161,34 +294,40 @@ def conf_int(key, default):
 # ------------------------------------------------------------------ темы ----
 # Тема = роль → (цвет fg, жирный). Фон всегда терминальный (-1).
 C = curses
-ROLES = ("accent", "ok", "warn", "err", "dim", "head", "sel", "bar")
+ROLES = ("accent", "ok", "warn", "err", "dim", "head", "sel", "bar", "info")
 THEMES = {
     "term":    None,  # без цвета: только атрибуты (reverse/bold) — как vim -u NONE
     "mono":    {r: (C.COLOR_WHITE, False) for r in ROLES},
     "midnight":{"accent": (C.COLOR_CYAN, True),  "ok": (C.COLOR_GREEN, False),
                 "warn": (C.COLOR_YELLOW, True),  "err": (C.COLOR_RED, True),
                 "dim": (C.COLOR_BLUE, False),    "head": (C.COLOR_CYAN, True),
-                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_MAGENTA, False)},
+                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_MAGENTA, False),
+                "info": (C.COLOR_BLUE, True)},
     "ocean":   {"accent": (C.COLOR_BLUE, True),  "ok": (C.COLOR_CYAN, False),
                 "warn": (C.COLOR_YELLOW, False), "err": (C.COLOR_RED, False),
                 "dim": (C.COLOR_CYAN, False),    "head": (C.COLOR_BLUE, True),
-                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_BLUE, False)},
+                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_BLUE, False),
+                "info": (C.COLOR_BLUE, True)},
     "forest":  {"accent": (C.COLOR_GREEN, True), "ok": (C.COLOR_GREEN, False),
                 "warn": (C.COLOR_YELLOW, False), "err": (C.COLOR_RED, False),
                 "dim": (C.COLOR_GREEN, False),   "head": (C.COLOR_GREEN, True),
-                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_GREEN, False)},
+                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_GREEN, False),
+                "info": (C.COLOR_CYAN, True)},
     "amber":   {"accent": (C.COLOR_YELLOW, True),"ok": (C.COLOR_YELLOW, False),
                 "warn": (C.COLOR_MAGENTA, False),"err": (C.COLOR_RED, True),
                 "dim": (C.COLOR_YELLOW, False),  "head": (C.COLOR_YELLOW, True),
-                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_YELLOW, False)},
+                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_YELLOW, False),
+                "info": (C.COLOR_BLUE, True)},
     "neon":    {"accent": (C.COLOR_MAGENTA, True),"ok": (C.COLOR_CYAN, True),
                 "warn": (C.COLOR_YELLOW, True),  "err": (C.COLOR_RED, True),
                 "dim": (C.COLOR_MAGENTA, False), "head": (C.COLOR_MAGENTA, True),
-                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_CYAN, False)},
+                "sel": (C.COLOR_BLACK, False),   "bar": (C.COLOR_CYAN, False),
+                "info": (C.COLOR_BLUE, True)},
     "light":   {"accent": (C.COLOR_BLUE, True),  "ok": (C.COLOR_GREEN, True),
                 "warn": (C.COLOR_MAGENTA, True), "err": (C.COLOR_RED, True),
                 "dim": (C.COLOR_BLACK, False),   "head": (C.COLOR_BLACK, True),
-                "sel": (C.COLOR_WHITE, False),   "bar": (C.COLOR_BLUE, False)},
+                "sel": (C.COLOR_WHITE, False),   "bar": (C.COLOR_BLUE, False),
+                "info": (C.COLOR_BLUE, True)},
 }
 THEME_ORDER = ["midnight", "ocean", "forest", "amber", "neon", "light", "mono", "term"]
 
@@ -324,6 +463,8 @@ class App:
         self.overlay = None            # активная модалка: dict(fn=...) рисуется поверх
         self.tables = {}
         self.findings = []             # находки живого скана
+        self.upd_available, self.upd_latest = upd_cached()
+        self._upd_started = False
         self.scan = None               # dict: proc, path, t0, flags, seen, threats, done, rc
         self.scan_history = self._load_hist()
         self.forge = {"lang": "py", "name": "my-core",
@@ -409,16 +550,61 @@ class App:
         for y in (h - 2, h - 1):
             try: add(y, 0, " " * w)
             except curses.error: pass
-        try: add(h - 2, 0, txt[:w - 1], self.c("dim"))
-        except curses.error: pass
         if self.toast_msg and time.time() < self.toast_until:
             tag = {"err": g["no"], "warn": g["warn"], "ok": g["ok"]}.get(self.toast_role, g["dot"])
-            try: add(h - 1, 0, (" %s %s" % (tag, self.toast_msg))[:w - 1], self.c(self.toast_role))
+            try: add(h - 2, 0, (" %s %s" % (tag, self.toast_msg))[:w - 1], self.c(self.toast_role))
             except curses.error: pass
+        else:
+            try: add(h - 2, 0, txt[:w - 1], self.c("dim"))
+            except curses.error: pass
+        self.statusline()
+
+    def statusline(self):
+        """Статус-бар 4.2.0: зелёный — чисто, жёлтый — незначительные угрозы,
+        красный — критические; синий сегмент — доступно обновление базы."""
+        g = self.gl(); h, w = self.size()
+        counts = sev_counts(self.findings)
+        total = sum(counts.values())
+        role = overall_role(counts)
+        label = {"ok": "чисто", "warn": "незначительные угрозы",
+                 "err": "критические угрозы"}[role]
+        meta = db_meta()
+        t = getattr(self, "_db_n_t", 0)
+        if time.time() - t > 20 or not hasattr(self, "_db_n"):
+            self._db_n = db_count()
+            self._db_n_t = time.time()
+        upd_avail, upd_ver = upd_cached()
+        if getattr(self, "upd_available", None) is not None:
+            upd_avail = self.upd_available or upd_avail
+            upd_ver = getattr(self, "upd_latest", "") or upd_ver
+        segs = [(" %s %s " % (g["dot"], label), role, True),
+                (" угроз: %d " % total, role if total else "dim", False)]
+        if upd_avail:
+            segs.append((" обновление %s " % (upd_ver or "базы"), "info", True))
+        segs.append((" база: %s · %s сигн. " % (meta["fmt"], num(self._db_n)),
+                     "info" if meta["sqlite"] else "dim", False))
+        segs.append((" ядро: %s " % conf_get("engine_default", "py"), "dim", False))
+        add = self.scr.addstr
+        x = 0
+        for text, rl, rev in segs:
+            if x >= w:
+                break
+            text = text[:w - x]
+            try:
+                add(h - 1, x, text, self.c(rl, rev=rev))
+            except curses.error:
+                pass
+            x += len(text)
+        if x < w:
+            try:
+                add(h - 1, x, " " * (w - x), self.c("dim", rev=True))
+            except curses.error:
+                pass
 
     def frame(self):
         """Полный кадр: экран + каркас + оверлей."""
         self.scr.erase()
+        spawn_update_check(self)
         self.header()
         try: SCREENS.get(self.screen_id, {}).get("draw", lambda a: None)(self)
         except Exception as e:  # экран не должен ронять программу
@@ -1383,21 +1569,64 @@ def _card(app, y, x, w, title, lines, role="accent"):
     _add(app, y + 2 + len(lines), x, g["bl"] + g["h"] * (w - 2) + g["br"], "dim")
 
 def s_dashboard(app):
-    db = load_db_rows(); qr = load_quar_rows(); lg = load_log_rows()
+    """Сводка 4.2.0: шесть карточек — состояние, база, карантин, скан, сеть, ядро."""
+    qr = load_quar_rows(); lg = load_log_rows()
     last = lg[-1] if lg else {}
-    y = 3; w6 = (app.w - 8) // 2
-    _card(app, y, 2, w6, "База сигнатур", [("%d записей" % len(db), "accent"),
-        ("хэшей: %d  regex: %d" % (sum(r["typ"] == "H" for r in db), sum(r["typ"] == "R" for r in db)), None),
-        ("имён: %d" % sum(r["typ"] == "F" for r in db), None)])
-    _card(app, y, 4 + w6, w6, "Карантин", [("%d файлов" % len(qr), "err" if qr else "ok"),
-        ("каталог: …%s" % QDIR[-24:], "dim")])
-    y2 = y + 6
-    _card(app, y2, 2, w6, "Последний скан", [(str(last.get("ts", "нет данных")), None),
-        ("угроз: %s  проверено: %s" % (last.get("threats", "?"), last.get("scanned", "?")), "warn" if int(last.get("threats") or 0) else "ok"),
-        ("ядро: %s" % last.get("core", "?"), "dim")])
-    _card(app, y2, 4 + w6, w6, "Движок", [("ядро: %s" % conf_get("engine_default", "py"), "accent"),
-        ("обновление: %s" % (conf_get("db_update_url") or "выключено"), "dim"),
-        ("уведомления: %s" % conf_get("notify_on", "threats"), None)])
+    meta = db_meta()
+    nrows = db_count()
+    try:
+        rows = load_db_rows()
+    except Exception:
+        rows = []
+    kinds = {k: sum(r["typ"] == k for r in rows) for k in ("H", "M", "B", "R", "F")}
+    counts = sev_counts(app.findings)
+    role = overall_role(counts)
+    label = {"ok": "чисто", "warn": "незначительные", "err": "критические"}
+    state_txt = "%s — %s" % (app.gl()["dot"], label[role])
+    w = max(30, min(46, (app.w - 8) // 2))
+    x1, x2 = 2, 4 + w
+    y = 3
+    _card(app, y, x1, w, "Состояние", [
+        (state_txt, role),
+        ("угроз: %d  crit %d / high %d" % (sum(counts.values()),
+                                           counts["critical"], counts["high"]), None),
+        ("карантин: %d файлов" % len(qr), "err" if qr else "ok"),
+        ("находки сессии: %d" % len(app.findings), None)])
+    _card(app, y, x2, w, "База сигнатур", [
+        ("формат: %s · %s сигн." % (meta["fmt"], human(nrows)),
+         "info" if meta["sqlite"] else "accent"),
+        ("H %d · M %d · B %d" % (kinds["H"], kinds["M"], kinds["B"]), None),
+        ("R %d · F %d" % (kinds["R"], kinds["F"]), None),
+        ("файл: %s" % human(meta["size"]), "dim")])
+    y += 6
+    _card(app, y, x1, w, "Последний скан", [
+        (str(last.get("ts", "нет данных")), None),
+        ("проверено: %s  угроз: %s" % (last.get("scanned", "?"), last.get("threats", "?")),
+         "warn" if int(last.get("threats") or 0) else "ok"),
+        ("ядро: %s  время: %s с" % (last.get("core", "?"),
+                                    last.get("seconds", last.get("secs", "?"))), "dim"),
+        ("путь: %s" % ((last.get("paths") or "-")[:w - 8]), "dim")])
+    upd_avail = getattr(app, "upd_available", False)
+    _card(app, y, x2, w, "Сеть и обновления", [
+        ("URL: %s" % ((conf_get("db_update_url") or "выключено")[:w - 7]), "dim"),
+        ("зеркал: %d" % len([m for m in (conf_get("db_update_mirrors") or "").split(",")
+                            if m.strip()]), None),
+        ("проверка: %s" % ("доступно " + (getattr(app, "upd_latest", "") or "обновление")
+                           if upd_avail else "актуально / не проверено"),
+         "info" if upd_avail else "dim"),
+        ("источников: %d" % len(load_sources()), None)])
+    y += 6
+    if y + 6 < app.h:
+        _card(app, y, x1, w, "Компоненты", [
+            ("shav %s · ядро %s" % (VERSION, conf_get("engine_default", "py")), "accent"),
+            ("python3: %s" % ("есть" if shutil.which("python3") or shutil.which("python") else "нет"), None),
+            ("тема: %s · экранов: %d" % (app.theme, len(SCREENS)), None),
+            ("реестр действий: %d" % len(ACTIONS), "dim")])
+        _card(app, y, x2, w, "Подсказки", [
+            ("1..8 — экраны, r — обновить", "dim"),
+            ("s — скан, ? — справка, ^K — палитра", "dim"),
+            ("u — обновить базу, D — диагностика", "dim"),
+            ("статус-бар: зелёный/жёлтый/красный", role)])
 
 def s_scan(app):
     app.pump_scan()
@@ -1437,6 +1666,81 @@ def s_update(app):
         _add(app, y, 2, "%-9s %s" % (lbl, (v[:58] + "…") if len(v) > 58 else (v or "(не задано)")), "accent" if v else "dim")
         y += 1
     _add(app, y + 1, 2, "u — обновить  d — дельта  c — проверка версии  h — pin/открепить sha256", "dim")
+
+
+# --- 4.2.0: экран «Сеть и источники» ----------------------------------------
+SOURCES_CACHE = {"t": 0.0, "rows": []}
+
+
+def load_sources(force=False):
+    """Открытые источники: lib/dbsources.py list --json (кэш 2 минуты)."""
+    if not force and SOURCES_CACHE["rows"] and time.time() - SOURCES_CACHE["t"] < 120:
+        return SOURCES_CACHE["rows"]
+    rc, out = cli(["net", "sources", "--json"], timeout=30)
+    rows = []
+    if rc == 0 and "[" in out:
+        try:
+            rows = json.loads(out[out.find("["):out.rfind("]") + 1])
+        except ValueError:
+            rows = []
+    if rows:
+        SOURCES_CACHE.update(t=time.time(), rows=rows)
+    return rows
+
+
+def s_net(app):
+    rows = load_sources()
+    y = 3
+    _add(app, y, 2, "Открытые источники сигнатур: %d" % len(rows), "accent")
+    _add(app, y + 1, 2, "D — диагностика адресов · s — перечитать список · "
+                        "f — скачать сырьё · b — собрать базу · u — обновить", "dim")
+    y += 3
+    if not rows:
+        _add(app, y, 2, "нет данных: lib/dbsources.py недоступен или нет python3", "warn")
+        _add(app, y + 1, 2, "проверь: shav net sources", "dim")
+        return
+    width = max(20, app.w - 34)
+    for r in rows[:max(0, app.h - 10)]:
+        _add(app, y, 2, "%-16s %-8s %s" % (str(r.get("id", "?")),
+                                           str(r.get("severity", "")),
+                                           str(r.get("url", ""))[:width]), "dim")
+        y += 1
+    upd = getattr(app, "upd_available", False)
+    _add(app, min(app.h - 4, y + 1), 2,
+         "обновление: %s" % ("доступно " + (getattr(app, "upd_latest", "") or "")
+                             if upd else "актуально / не проверено"),
+         "info" if upd else "dim")
+
+
+def h_net_doctor(app):
+    _pager_cli(app, ["net", "doctor"], "Сеть: проверка адресов и зеркал")
+
+
+def h_net_sources(app):
+    SOURCES_CACHE.update(t=0.0, rows=[])
+    rows = load_sources(force=True)
+    if not rows:
+        app.toast("источники недоступны", "warn")
+        return
+    txt = "\n".join("%-16s %-8s %s" % (r.get("id", "?"), r.get("severity", ""),
+                                       r.get("url", "")) for r in rows)
+    app.m_pager("Открытые источники (%d)" % len(rows), txt)
+
+
+def h_net_fetch(app):
+    src = os.path.join(STATE, "dbsrc")
+    _pager_cli(app, ["net", "fetch", "--src", src], "Сеть: скачивание сырья")
+
+
+def h_net_build(app):
+    src = os.path.join(STATE, "dbsrc")
+    _pager_cli(app, ["net", "build", "--src", src], "Сеть: сборка базы")
+    app.tables.pop("db", None)
+
+
+def h_net_update(app):
+    _pager_cli(app, ["db", "update"], "Обновление базы")
+    app.tables.pop("db", None)
 
 def s_sched(app):
     y = 3
@@ -1578,10 +1882,19 @@ GO = [("dashboard", "Сводка"), ("scan", "Скан"), ("threats", "Угро
       ("db", "База"), ("update", "Обновление"), ("sched", "Расписание"), ("config", "Конфиг"),
       ("logs", "Журнал"), ("doctor", "Doctor"), ("forge", "Конструктор ядер"), ("plugins", "Плагины"),
       ("themes", "Темы"), ("keys", "Все действия"), ("engine", "Ядра"), ("notify", "Уведомления"),
-      ("help", "Справка"), ("about", "О программе")]
+      ("net", "Сеть"), ("help", "Справка"), ("about", "О программе")]
 for _i, (_sid, _t2) in enumerate(GO):
     A("go-" + _sid, "глобально", "Перейти: " + _t2, "h_go", {"screen": _sid},
       key=str(_i + 1) if _i < 8 else None)
+
+# --- сеть и открытые источники (4.2.0) --------------------------------------
+# Внимание: fetch/build/update меняют базу или ходят в сеть — safe=False,
+# иначе smoke-тест TUI перезапишет базу пользователя реальными лентами.
+A("n-doctor", "net", "Сеть: диагностика адресов", "h_net_doctor", {}, key="D", safe=False)
+A("n-sources", "net", "Источники: перечитать список", "h_net_sources", {}, key="s")
+A("n-fetch", "net", "Источники: скачать сырьё", "h_net_fetch", {}, key="f", safe=False)
+A("n-build", "net", "Источники: собрать базу", "h_net_build", {}, key="b", safe=False)
+A("n-update", "net", "Сеть: обновить базу", "h_net_update", {}, key="u", safe=False)
 
 # --- глобальные ----------------------------------------------------------
 for _n in THEMES:
@@ -1899,6 +2212,10 @@ SCREENS = {
     "update": {"title": "Обновление базы", "draw": s_update, "table": None,
                "hints": [("u", "обновить"), ("d", "дельта"), ("c", "версия"), ("h", "pin")],
                "primary": "u-now"},
+    "net": {"title": "Сеть и источники", "draw": s_net, "table": None,
+            "hints": [("D", "диагностика"), ("s", "источники"), ("f", "скачать"),
+                      ("b", "собрать"), ("u", "обновить")],
+            "primary": None},
     "sched": {"title": "Расписание", "draw": s_sched, "table": None,
               "hints": [("S/D", "вкл скан/базу"), ("X/Y", "выкл"), ("c", "cron")], "primary": "s-status-scan"},
     "config": {"title": "Конфиг", "draw": s_config, "table": "conf",
@@ -1992,7 +2309,7 @@ def run(app):
 # -------------------------------------------------------------------- main ---
 def _validate():
     assert len(ACTIONS) >= 300, "реестр меньше 300: %d" % len(ACTIONS)
-    assert len(SCREENS) == 18, "экранов: %d" % len(SCREENS)
+    assert len(SCREENS) == 19, "экранов: %d" % len(SCREENS)
 
 def _smoke(app):
     app.headless = True

@@ -17,6 +17,14 @@ jobs:
         env:
           SHAV_BASE_URL: https://github.com/${{ github.repository }}/releases/latest/download
         run: sh tools/mkrelease.sh dist
+      - name: Текст релиза (инструкция по запуску)
+        run: |
+          VERSION=$(./shav version | head -1 | awk '{print $2}')
+          sh tools/release_notes.sh "$VERSION" RELEASE_NOTES.md
+          echo "релиз $VERSION"
+          ls -l dist
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: RELEASE_NOTES.md
+          fail_on_unmatched_files: true

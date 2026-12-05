@@ -1,0 +1,93 @@
+{
+ "sources": [
+  {
+   "id": "clamav-main",
+   "status": "failed",
+   "file": ".dbsrc/clamav-main.cvd",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 9,
+   "error": "URLError: <urlopen error [Errno -3] Temporary failure in name resolution>"
+  },
+  {
+   "id": "clamav-daily",
+   "status": "failed",
+   "file": ".dbsrc/clamav-daily.cvd",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 9,
+   "error": "URLError: <urlopen error [Errno -3] Temporary failure in name resolution>"
+  },
+  {
+   "id": "clamav-bytecode",
+   "status": "failed",
+   "file": ".dbsrc/clamav-bytecode.cvd",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 6,
+   "error": "URLError: <urlopen error [Errno -3] Temporary failure in name resolution>"
+  },
+  {
+   "id": "malwarebazaar",
+   "status": "failed",
+   "file": ".dbsrc/malwarebazaar.txt",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 6,
+   "error": "HTTPError: HTTP Error 410: Gone"
+  },
+  {
+   "id": "threatfox",
+   "status": "failed",
+   "file": ".dbsrc/threatfox.csv",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 6,
+   "error": "HTTPError: HTTP Error 410: Gone"
+  },
+  {
+   "id": "urlhaus",
+   "status": "failed",
+   "file": ".dbsrc/urlhaus.csv",
+   "url": "",
+   "bytes": 0,
+   "sha256": "",
+   "etag": "",
+   "attempts": 6,
+   "error": "HTTPError: HTTP Error 410: Gone"
+  },
+  {
+   "id": "feodo",
+   "status": "ok",
+   "file": ".dbsrc/feodo.txt",
+   "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
+   "bytes": 565,
+   "sha256": "aecc9256c99eea01ddda464e990591eae339f29b0cdbcf55cab39c43ee655228",
+   "etag": "\"235-6557159bdc9f3-gzip\"",
+   "attempts": 1,
+   "error": ""
+  },
+  {
+   "id": "openphish",
+   "status": "ok",
+   "file": ".dbsrc/openphish.txt",
+   "url": "https://openphish.com/feed.txt",
+   "bytes": 15066,
+   "sha256": "219a8852b593602d02bb03d5455aadcf603ff1a53dcfb2386a14d3f388e09378",
+   "etag": "W/\"07027f3da3c152fc780a8fd57f3820e283b00352db4dd935ca66c19500ec3545\"",
+   "attempts": 1,
+   "error": ""
+  }
+ ],
+ "when": "2026-12-05T17:38:26Z"
+}

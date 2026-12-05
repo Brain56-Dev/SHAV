@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_all.sh — тест-сьют shav 4.1.0: ed25519, ClamAV, ядро базы (дельты),
+# tests/test_all.sh — тест-сьют shav 4.2.0: ed25519, ClamAV, ядро базы (дельты),
 # selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
 set -eu
 cd "$(dirname "$0")/.."
@@ -198,7 +198,7 @@ printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' 
 echo "   коллизия карантина: два файла сохранены"
 PIPE="$T/pipe|name.txt"
 printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$PIPE"
-rc=0; ./shav scan "$PIPE" --quarantine >/dev/null 2>&1 || rc=$?
+rc=0; SHAV_ENGINE=py ./shav scan "$PIPE" --quarantine >/dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || fail "карантин пути с |: код $rc"
 QID2=$(./shav quarantine list | awk -F'\t' '$1=="QITEM"{print $2; exit}')
 [ -n "$QID2" ] || fail "карантин пути с |: нет id"
@@ -206,7 +206,7 @@ QID2=$(./shav quarantine list | awk -F'\t' '$1=="QITEM"{print $2; exit}')
 [ -e "$PIPE" ] || fail "карантин пути с |: файл не вернулся"
 echo "   путь с |: восстановлен"
 
-echo "== 16. 4.1.0: открытые источники, md5/байтовые образцы, потоки, инкремент"
+echo "== 16. 4.0.0: открытые источники, md5/байтовые образцы, потоки, инкремент"
 DSRC="$T/dbsrc"; mkdir -p "$DSRC"
 printf '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f:68:Eicar-Sha\n' > "$DSRC/clamav-main.hsb"
 printf '44d88612fea8a8f36de82e1278abb02f:68:Eicar-Md5\n' > "$DSRC/clamav-daily.hdb"
@@ -225,17 +225,17 @@ M40="$T/t40"; mkdir -p "$M40"
 printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$M40/eicar.txt"
 printf 'clean text\n' > "$M40/clean.txt"
 bin/shav-core-py scan --db "$T/big.db" --heur none "$M40" > "$T/o1" 2>&1 || true
-grep -q 'Eicar-Sha' "$T/o1" || fail "4.1.0: sha256-сигнатура не сработала"
-grep -q 'Eicar-Md5' "$T/o1" || fail "4.1.0: md5-сигнатура не сработала"
-grep -q 'Test.Byte' "$T/o1" || fail "4.1.0: байтовый образец не сработал"
+grep -q 'Eicar-Sha' "$T/o1" || fail "4.2.0: sha256-сигнатура не сработала"
+grep -q 'Eicar-Md5' "$T/o1" || fail "4.2.0: md5-сигнатура не сработала"
+grep -q 'Test.Byte' "$T/o1" || fail "4.2.0: байтовый образец не сработал"
 bin/shav-core-py scan --db "$T/big.db" --heur none --jobs 4 "$M40" > "$T/o2" 2>&1 || true
 [ "$(grep -c '^THREAT' "$T/o1")" = "$(grep -c '^THREAT' "$T/o2")" ] \
-  || fail "4.1.0: --jobs меняет число находок"
+  || fail "4.2.0: --jobs меняет число находок"
 bin/shav-core-py scan --db "$T/big.db" --heur none --incremental "$T/st.json" "$M40" >/dev/null 2>&1 || true
 bin/shav-core-py scan --db "$T/big.db" --heur none --incremental "$T/st.json" "$M40" > "$T/o3" 2>&1 || true
-grep -q 'scanned=0' "$T/o3" || fail "4.1.0: инкрементальный скан не пропустил неизменённые"
+grep -q 'scanned=0' "$T/o3" || fail "4.2.0: инкрементальный скан не пропустил неизменённые"
 bin/shav-core-py net doctor --url "file://$T/big.db" >/dev/null 2>&1 \
-  || fail "4.1.0: net doctor падает"
+  || fail "4.2.0: net doctor падает"
 P40="$T/t40pe"; mkdir -p "$P40"
 python3 - "$P40" <<'PYEOF3'
 import random, sys
@@ -253,37 +253,56 @@ body += b"VirtualAllocEx\x00WriteProcessMemory\x00CreateRemoteThread\x00"
 open(sys.argv[1] + "/packed.exe", "wb").write(bytes(head) + body)
 PYEOF3
 bin/shav-core-py scan --db "$T/big.db" --heur pe "$P40" > "$T/o4" 2>&1 || true
-grep -q 'Heuristic.PE-Packed' "$T/o4" || fail "4.1.0: PE-эвристика не сработала"
+grep -q 'Heuristic.PE-Packed' "$T/o4" || fail "4.2.0: PE-эвристика не сработала"
 echo "   источники, md5/образцы, --jobs, инкремент, PE — ок"
 
 echo "== 17. 4.1.0: SQLite-хранилище (lib/dbstore.py)"
 Q41="$T/db41.sqlite"
-python3 lib/dbstore.py migrate "$T/big.db" "$Q41" >/dev/null 2>&1 || fail "4.1.0: миграция в sqlite"
-head -c 16 "$Q41" | grep -q 'SQLite format 3' || fail "4.1.0: файл не sqlite"
-python3 lib/dbstore.py info "$Q41" >/dev/null || fail "4.1.0: dbstore info"
-python3 lib/dbstore.py count "$Q41" >/dev/null || fail "4.1.0: dbstore count"
-python3 lib/dbstore.py verify "$Q41" >/dev/null 2>&1 || fail "4.1.0: dbstore verify"
-python3 lib/dbstore.py stats "$Q41" --json >/dev/null || fail "4.1.0: dbstore stats --json"
+python3 lib/dbstore.py migrate "$T/big.db" "$Q41" >/dev/null 2>&1 || fail "4.2.0: миграция в sqlite"
+head -c 16 "$Q41" | grep -q 'SQLite format 3' || fail "4.2.0: файл не sqlite"
+python3 lib/dbstore.py info "$Q41" >/dev/null || fail "4.2.0: dbstore info"
+python3 lib/dbstore.py count "$Q41" >/dev/null || fail "4.2.0: dbstore count"
+python3 lib/dbstore.py verify "$Q41" >/dev/null 2>&1 || fail "4.2.0: dbstore verify"
+python3 lib/dbstore.py stats "$Q41" --json >/dev/null || fail "4.2.0: dbstore stats --json"
 ADD41=8e0077dd7056a020afc5ad78039b4000a8b08660ac24833bfca7d4bfafe00cf9
 python3 lib/dbstore.py add "$Q41" H "$ADD41" Test.Add41 high >/dev/null \
-  || fail "4.1.0: dbstore add"
+  || fail "4.2.0: dbstore add"
 python3 lib/dbstore.py add "$Q41" H "$ADD41" Test.Add41 high | grep -q DBSKIP \
-  || fail "4.1.0: дубликат не отсечён"
+  || fail "4.2.0: дубликат не отсечён"
 bin/shav-core-py scan --db "$Q41" --heur none "$M40" > "$T/o5" 2>&1 || true
-grep -q 'Eicar-Sha' "$T/o5" || fail "4.1.0: скан по sqlite-базе не нашёл угрозу"
-grep -q 'Eicar-Md5' "$T/o5" || fail "4.1.0: md5 из sqlite-базы не сработал"
+grep -q 'Eicar-Sha' "$T/o5" || fail "4.2.0: скан по sqlite-базе не нашёл угрозу"
+grep -q 'Eicar-Md5' "$T/o5" || fail "4.2.0: md5 из sqlite-базы не сработал"
 python3 lib/dbstore.py export-text "$Q41" --out "$T/exp41.txt" >/dev/null \
-  || fail "4.1.0: export-text"
-grep -q '^H|275a' "$T/exp41.txt" || fail "4.1.0: в выгрузке нет EICAR"
+  || fail "4.2.0: export-text"
+grep -q '^H|275a' "$T/exp41.txt" || fail "4.2.0: в выгрузке нет EICAR"
 mkdir -p "$T/dbd"; cp "$Q41" "$T/dbd/signatures.db"
 SHAV_DB="$T/dbd" SHAV_CONF="$T/ci41.conf" ./shav db info > "$T/o6" 2>&1 \
-  || fail "4.1.0: shav db info на sqlite-базе"
-grep -q 'sqlite' "$T/o6" || fail "4.1.0: shav db info не распознал формат"
+  || fail "4.2.0: shav db info на sqlite-базе"
+grep -q 'sqlite' "$T/o6" || fail "4.2.0: shav db info не распознал формат"
 SHAV_DB="$T/dbd" SHAV_CONF="$T/ci41.conf" ./shav db verify >/dev/null 2>&1 \
-  || fail "4.1.0: shav db verify на sqlite-базе"
+  || fail "4.2.0: shav db verify на sqlite-базе"
 SHAV_DB="$T/dbd" SHAV_CONF="$T/ci41.conf" ./shav db export-text --out "$T/exp2.txt" >/dev/null 2>&1 \
-  || fail "4.1.0: shav db export-text"
-grep -q '^R|' "$T/exp2.txt" || fail "4.1.0: shav db export-text пустой"
+  || fail "4.2.0: shav db export-text"
+grep -q '^R|' "$T/exp2.txt" || fail "4.2.0: shav db export-text пустой"
 echo "   sqlite: миграция, verify, add/дедуп, скан, export, shav db — ок"
+
+echo "== 18. 4.2.0: TUI — статус-бар и информативность"
+python3 - "$PWD" <<'PYEOF4'
+import importlib.util as u, os, sys
+os.chdir(sys.argv[1])
+spec = u.spec_from_file_location("tshav", "tui/shav_tui.py")
+m = u.module_from_spec(spec)
+spec.loader.exec_module(m)
+assert m.overall_role({"critical": 0, "high": 0, "medium": 0, "low": 0}) == "ok"
+assert m.overall_role({"critical": 0, "high": 0, "medium": 2, "low": 0}) == "warn"
+assert m.overall_role({"critical": 1, "high": 0, "medium": 0, "low": 0}) == "err"
+assert m.overall_role({"critical": 0, "high": 1, "medium": 4, "low": 0}) == "err"
+assert len(m.SCREENS) == 19, len(m.SCREENS)
+assert "net" in m.SCREENS
+assert any(a["id"] == "n-doctor" for a in m.ACTIONS)
+assert m.num(1234567) == "1 234 567"
+assert hasattr(m, "db_is_sqlite") and hasattr(m, "upd_cached")
+print("   статус-бар ok/warn/err, экран net, счётчики, SQLite — ок")
+PYEOF4
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
