@@ -1,4 +1,4 @@
-# shav 4.2.0 — собственный антивирус
+# shav 4.3.0 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -9,7 +9,7 @@
 - **bin/shav-scan** — Rust: быстрый альтернативный скан (`SHAV_ENGINE=rs`).
 - **bin/shav-db** — C++17: проверка, статистика, дельты и дедуп базы.
 - **shav** — POSIX sh-связка: CLI, отчёты, карантин, плагины, уведомления.
-- **TUI** — curses, 18 экранов и 353 действия; **GUI** — GTK3, 8 экранов.
+- **TUI** — curses, 19 экранов и 359 действий; **GUI** — GTK3, 8 экранов.
 
 ## Быстрый старт
 ```bash
@@ -66,15 +66,46 @@ core-cpp/core.cpp          ядро C++17: обслуживание базы
 lib/                       связка: карантин, report.awk, ed25519, ClamAV
 db/signatures.db           база (2 хэша, 4 regex, 1 имя)
 conf/shav.conf             настройки (engine_default=py)
-plugins/*.sh               плагины: init/scan_file/on_detect/post_scan
+plugins/*.sh               плагины API 2: 32 штуки, события и хелперы
 systemd/                   юниты таймеров скана и обновления базы
 tui/shav_tui.py            TUI (curses, stdlib)
 gui/shav_gui.py            GUI (GTK3/PyGObject, stdlib + gi)
 tools/coreforge.py         Конструктор ядер (py/rs/cpp)
+docs/                      документация: разработчику, плагины, структура
 obsidian/shav-vault        база знаний проекта (Obsidian)
 ```
 
-Подробности — `docs/STRUCTURE.md`.
+Подробности — `docs/STRUCTURE.md`, `docs/DEVELOPERS.md`, `docs/PLUGINS.md`;
+wiki проекта: <https://github.com/Brain56-Dev/SHAV/wiki>.
+
+## Плагины (4.3.0)
+
+32 плагина в каталоге `plugins/`: журналы JSONL/CSV, аудит и метрики,
+уведомления (рабочий стол, терминал, Telegram, Slack, вебхук, почта), отчёты
+Markdown/HTML, политики (авто-карантин, бэкап, блокировка, лимит уведомлений),
+интеграции (Prometheus, Nagios, journald, syslog).
+
+```sh
+shav plugin list             # каталог с версиями и состоянием
+shav plugin off mail_alert   # выключить без удаления файла
+shav plugin doctor           # проверка каталогов и метаданных
+```
+
+Свой плагин — файл `*.sh` с шапкой `# shav-plugin:` и функцией-обработчиком:
+
+```sh
+#!/bin/sh
+# shav-plugin: name=my_hook
+# shav-plugin: version=1.0
+# shav-plugin: api=2
+# shav-plugin: description=Мой хук
+shav_plugin_my_on_detect() {
+  shav_log my_hook "находка: $2 в $1 ($3)"
+}
+shav_on on_detect shav_plugin_my_on_detect
+```
+
+Полное руководство — [`docs/PLUGINS.md`](docs/PLUGINS.md) и wiki «Plugin-API».
 
 ## Ограничения
 Сигнатурный детект и простые эвристики: без распаковщиков «всё в память»,
@@ -142,11 +173,15 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "4.2.0" && git push
+  && git commit -m "4.3.0" && git push
 ```
 
 ## История изменений
 Полный список — в [CHANGELOG.md](CHANGELOG.md).
+- **4.3.0** — плагины API 2 (метаданные, события `scan_start`/`on_quarantine`,
+  хелперы, изоляция обработчиков), команда `shav plugin list|info|on|off|doctor`,
+  каталог из 32 плагинов, документация `docs/DEVELOPERS.md` и `docs/PLUGINS.md`,
+  wiki проекта.
 - **4.2.0** — TUI: цветной статус-бар (зелёный/жёлтый/красный, синий — доступно
   обновление), подробная сводка из шести карточек, экран «Сеть и источники».
 - **4.1.0** — база сигнатур переехала в SQLite (`lib/dbstore.py`): индексы,

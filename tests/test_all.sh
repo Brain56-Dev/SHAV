@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_all.sh — тест-сьют shav 4.2.0: ed25519, ClamAV, ядро базы (дельты),
+# tests/test_all.sh — тест-сьют shav 4.3.0: ed25519, ClamAV, ядро базы (дельты),
 # selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
 set -eu
 cd "$(dirname "$0")/.."
@@ -304,5 +304,72 @@ assert m.num(1234567) == "1 234 567"
 assert hasattr(m, "db_is_sqlite") and hasattr(m, "upd_cached")
 print("   статус-бар ok/warn/err, экран net, счётчики, SQLite — ок")
 PYEOF4
+
+echo "== 19. 4.3.0: плагины API 2 — каталог, события, управление"
+P19="$T/p19"; mkdir -p "$P19/db" "$P19/scan"
+cp db/signatures.db "$P19/db/signatures.db"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$P19/scan/eicar.txt"
+S19="SHAV_CONF=$P19/conf SHAV_DB=$P19/db SHAV_STATE=$P19/st"
+env $S19 ./shav plugin list > "$T/plist19" 2>&1 || fail "4.3.0: plugin list"
+grep -q 'Плагины shav (API 2): 32' "$T/plist19" || fail "4.3.0: ждали 32 плагина"
+grep -q 'jsonl_log 1.0 (api 2, вкл' "$T/plist19" || fail "4.3.0: нет jsonl_log в списке"
+env $S19 ./shav plugin list --json > "$T/pjson19" 2>&1 || fail "4.3.0: plugin list --json"
+python3 - "$T/pjson19" <<'PYEOF5'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["api"] == 2, d["api"]
+assert d["total"] == 32, d["total"]
+assert all(p["api"] == 2 for p in d["plugins"])
+PYEOF5
+env $S19 ./shav plugin info jsonl_log > "$T/pinfo19" 2>&1 || fail "4.3.0: plugin info"
+grep -q 'on_detect' "$T/pinfo19" || fail "4.3.0: info без списка событий"
+env $S19 ./shav plugin doctor > "$T/pdoc19" 2>&1 || fail "4.3.0: plugin doctor"
+grep -q 'всё в порядке' "$T/pdoc19" || fail "4.3.0: doctor не подтвердил состояние"
+
+env $S19 ./shav plugin off jsonl_log >/dev/null 2>&1 || fail "4.3.0: plugin off"
+env $S19 ./shav plugin list | grep -q 'jsonl_log 1.0 (api 2, выкл' || fail "4.3.0: off не отражён"
+env $S19 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
+[ ! -f "$P19/st/logs/threats.jsonl" ] || fail "4.3.0: выключенный плагин писал журнал"
+
+env $S19 ./shav plugin on jsonl_log >/dev/null 2>&1 || fail "4.3.0: plugin on"
+env $S19 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
+[ -s "$P19/st/logs/threats.jsonl" ] || fail "4.3.0: jsonl_log не пишет"
+head -1 "$P19/st/logs/threats.jsonl" | python3 -m json.tool >/dev/null || fail "4.3.0: jsonl не JSON"
+grep -q '"name":"EICAR' "$P19/st/logs/threats.jsonl" || fail "4.3.0: в JSONL нет находки"
+head -1 "$P19/st/logs/threats.csv" | grep -q '^ts,file,name,severity,type,details' || fail "4.3.0: нет заголовка CSV"
+grep -q '^.*stop scanned=' "$P19/st/logs/audit.log" || fail "4.3.0: audit_trail без post_scan"
+grep -q 'high' "$P19/st/state/severity.tsv" || fail "4.3.0: severity_counter не считает"
+ls "$P19/st/reports/"scan-*.md >/dev/null 2>&1 || fail "4.3.0: report_md не создал отчёт"
+ls "$P19/st/reports/"scan-*.html >/dev/null 2>&1 || fail "4.3.0: report_html не создал отчёт"
+grep -q 'shav_threats_total' "$P19/st/metrics/shav.prom" || fail "4.3.0: prometheus_metrics"
+[ -s "$P19/st/ALERT" ] || fail "4.3.0: alert_marker"
+[ -s "$P19/st/status/shav.status" ] || fail "4.3.0: nagios_status"
+
+rm -rf "$P19/st"
+env $S19 SHAV_NO_PLUGINS=1 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
+[ ! -e "$P19/st/logs/threats.jsonl" ] || fail "4.3.0: SHAV_NO_PLUGINS не выключил хуки"
+
+env $S19 SHAV_PLUGIN_TIMING=1 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
+grep -q 'on_detect shav_plugin_jsonl_on_detect' "$P19/st/logs/hook_times.log" \
+  || fail "4.3.0: SHAV_PLUGIN_TIMING не пишет время хуков"
+
+mkdir -p "$P19/user"
+cat > "$P19/user/mytest.sh" <<'PLUGEOF'
+#!/bin/sh
+# shav-plugin: name=mytest
+# shav-plugin: version=1.0
+# shav-plugin: api=2
+# shav-plugin: description=Тестовый плагин из пользовательского каталога
+# shav-plugin: tags=test
+shav_plugin_mytest_on_detect() {
+  printf '%s\n' "$2" >> "$SHAV_STATE/logs/mytest.txt"
+}
+shav_on on_detect shav_plugin_mytest_on_detect
+PLUGEOF
+env $S19 SHAV_PLUGINS="$P19/user" ./shav plugin list | grep -q 'mytest 1.0 (api 2' \
+  || fail "4.3.0: пользовательский плагин не виден"
+env $S19 SHAV_PLUGINS="$P19/user" ./shav scan "$P19/scan" >/dev/null 2>&1 || true
+grep -q 'EICAR' "$P19/st/logs/mytest.txt" || fail "4.3.0: пользовательский хук не сработал"
+echo "   32 плагина, каталог/JSON, on/off, события, отчёты, метрики, user-каталог — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

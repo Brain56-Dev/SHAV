@@ -1,4 +1,4 @@
-# Структура проекта shav (4.2.0)
+# Структура проекта shav (4.3.0)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
@@ -23,11 +23,11 @@ shav/
 ├── tui/shav_tui.py       русский TUI (curses, только stdlib)
 ├── gui/shav_gui.py       GTK3 GUI (PyGObject; вызывает CLI shav)
 ├── tools/coreforge.py    Конструктор ядер (py/rs/cpp, 13 модулей)
-├── plugins/              хуки shav_on (исполняет связка, не ядра)
+├── plugins/              плагины API 2: 32 штуки, shav_on + shav_detect
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
-├── tests/ tools/         тест-сьют (13 секций + GUI), mkrelease.sh
+├── tests/ tools/         тест-сьют (19 секций + GUI), mkrelease.sh
 ├── .github/workflows/    CI: тесты → публикация релиза
-└── docs/STRUCTURE.md     этот документ
+└── docs/                 STRUCTURE.md, DEVELOPERS.md, PLUGINS.md
 ```
 
 ## Роли ядер
@@ -55,7 +55,7 @@ regex не ломал поля.
 
 ## Интерфейсы
 
-- **TUI** `tui/shav_tui.py` — 18 экранов, реестр 353 действий, 8 тем, палитра
+- **TUI** `tui/shav_tui.py` — 19 экранов, реестр 359 действий, 8 тем, палитра
   `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Запуск `shav-tui` / `shav tui`.
 - **GUI** `gui/shav_gui.py` — GTK3 + PyGObject, 8 экранов: Сводка, Скан,
   Угрозы, Карантин, База, Журнал, Настройки, О программе. Светлая тема, карточки,
@@ -75,9 +75,11 @@ regex не ломал поля.
 - **База**: `shav db verify|stats|delta|dedup` → `shav-db`; `shav db update`
   (сеть, sha256, Ed25519, зеркала) → Python-ядро → замена файла или
   `shav-db apply` дельты; откат из `.bak` при сбое.
-- **Плагины**: связка грузит `plugins/*.sh` (или `SHAV_NO_PLUGINS=1`), события
-  `init`, `scan_file`, `on_detect`, `post_scan`; находка плагина — через
-  `shav_detect` (строка THREAT в отчёт).
+- **Плагины**: связка грузит `plugins/*.sh` и пользовательский каталог
+  `${SHAV_PLUGINS:-~/.local/share/shav/plugins}` (или `SHAV_NO_PLUGINS=1`),
+  события `init`, `scan_start`, `scan_file`, `on_detect`, `on_quarantine`,
+  `post_scan`; каждый обработчик — в подоболочке; находка плагина — через
+  `shav_detect` (строка THREAT в отчёт). Управление: `shav plugin ...`.
 - **GUI/TUI**: читают `stats --json`, журнал и базу; действия (скан, карантин,
   настройки, обновление) выполняют через пускач.
 

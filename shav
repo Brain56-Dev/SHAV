@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.2.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.3.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,8 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.2.0"
+VERSION="4.3.0"
+SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
 SELF=$0
@@ -102,7 +103,28 @@ db_tool() {
 QU_DIR="$SHAV_STATE/quarantine"
 . "$APP/lib/quarantine.sh" || exit 1
 
+# --- плагины, API 2: см. docs/PLUGINS.md и wiki «Plugin-API» ---
+PLUG_SYS="$APP/plugins"
+PLUG_USER=${SHAV_PLUGINS:-$HOME/.local/share/shav/plugins}
+PLUG_STATE="$SHAV_STATE/plugins"
+PLUG_DISABLED="$PLUG_STATE/disabled"
+PLUG_INDEX="$PLUG_STATE/index"
 SHAV_HOOKS=""; SHAV_PLUGIN_COUNT=0
+
+plugin_id() { _b=${1##*/}; printf '%s' "${_b%.sh}"; }
+plugin_meta_val() { # <файл> <ключ> — значение из строки "# shav-plugin: ключ=значение"
+  sed -n "s/^# shav-plugin: $2=//p" "$1" 2>/dev/null | head -1
+}
+plugin_disabled() { # <id> — плагин отключён пользователем?
+  [ -r "$PLUG_DISABLED" ] && grep -qxF -- "$1" "$PLUG_DISABLED" 2>/dev/null
+}
+plugin_find() { # <id> — путь к файлу плагина (пользователь важнее системы)
+  for _pd in "$PLUG_USER" "$PLUG_SYS"; do
+    [ -f "$_pd/$1.sh" ] && { printf '%s\n' "$_pd/$1.sh"; return 0; }
+  done
+  return 1
+}
+
 shav_on() { SHAV_HOOKS="$SHAV_HOOKS$1|$2
 "; }
 shav_emit() {
@@ -110,7 +132,16 @@ shav_emit() {
   [ -n "$SHAV_HOOKS" ] || return 0
   printf '%s' "$SHAV_HOOKS" | while IFS='|' read -r _he _hf; do
     [ "$_he" = "$_ev" ] || continue
-    "$_hf" "$@" || :
+    if [ "${SHAV_PLUGIN_TIMING:-0}" = 1 ]; then
+      __st0=$(date +%s%N 2>/dev/null || date +%s)
+      ( "$_hf" "$@" ) || :
+      __st1=$(date +%s%N 2>/dev/null || date +%s)
+      mkdir -p -- "$SHAV_STATE/logs" 2>/dev/null || :
+      printf '%s %s %s ms\n' "$_ev" "$_hf" "$(( (__st1 - __st0) / 1000000 ))" \
+        >> "$SHAV_STATE/logs/hook_times.log" 2>/dev/null || :
+    else
+      ( "$_hf" "$@" ) || :
+    fi
   done
   return 0
 }
@@ -120,16 +151,25 @@ shav_detect() { # плагин добавляет находку: <путь> <И
 }
 shav_load_plugins() {
   [ "${SHAV_NO_PLUGINS:-}" = 1 ] && return 0
-  for _pf in "$APP"/plugins/*.sh; do
-    [ -f "$_pf" ] || continue
-    # shellcheck disable=SC1090
-    . "$_pf"
-    SHAV_PLUGIN_COUNT=$((SHAV_PLUGIN_COUNT+1))
+  _loaded=" "
+  for _pd in "$PLUG_USER" "$PLUG_SYS"; do
+    [ -d "$_pd" ] || continue
+    for _pf in "$_pd"/*.sh; do
+      [ -f "$_pf" ] || continue
+      _pid=$(plugin_id "$_pf")
+      case "$_loaded" in *" $_pid "*) continue ;; esac
+      plugin_disabled "$_pid" && continue
+      # shellcheck disable=SC1090
+      if . "$_pf"; then :; fi
+      _loaded="$_loaded$_pid "
+      SHAV_PLUGIN_COUNT=$((SHAV_PLUGIN_COUNT+1))
+    done
   done
   return 0
 }
+
+mkdir -p -- "$PLUG_STATE" 2>/dev/null || :
 shav_load_plugins
-shav_emit init
 
 die() { echo "shav: $*" >&2; exit 2; }
 
@@ -138,6 +178,25 @@ conf_get() {  # $1 — ключ, $2 — дефолт: связка читает 
   [ -r "$SHAV_CONF" ] && _v=$(grep -E "^$1=" -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
   printf '%s' "${_v:-$2}"
 }
+
+# --- хелперы для плагинов (API 2) ---
+shav_have() { command -v "$1" >/dev/null 2>&1; }
+shav_cfg() { conf_get "$1" "${2:-}"; }
+shav_log() { # <метка> <сообщение> — общий журнал плагинов
+  mkdir -p -- "$SHAV_STATE/logs" 2>/dev/null || :
+  printf '%s %s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '-')" \
+    "${1:-plugin}" "${2:-}" >> "$SHAV_STATE/logs/plugins.log" 2>/dev/null || :
+  return 0
+}
+shav_notify() { # <угроз> <текст> — уведомление штатным способом shav (notify_cmd из conf)
+  sh_notify "${1:-0}" "${2:-}" 2>/dev/null || :
+  return 0
+}
+shav_json_str() { # <строка> — безопасная строка для JSON (без кавычек)
+  printf '%s' "${1:-}" | tr '\n\r' '  ' | tr "$(printf '\t')" ' ' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+shav_emit init
 
 usage() {
   cat <<USAGE
@@ -158,6 +217,7 @@ shav $VERSION — антивирус: скан (Python по умолчанию, 
   shav net fetch|build [--src DIR]                  скачать сырьё / собрать базу
   shav quarantine list | restore <id> | purge
   shav stats [--json]                               сводка: база, карантин, журнал сканов
+  shav plugin list | info <id> | on|off <id> | doctor  плагины (API 2, каталог plugins/)
   shav conf list | get <ключ> | set <ключ=значение>
   shav update-check [--json]                        сверить версию с сервером релизов
   shav forge — Конструктор: своё ядро (py/rs/cpp, модули)
@@ -540,6 +600,9 @@ sh_scan() {
   done
   [ -s "$_tmpd/paths" ] || printf '%s\n' "$HOME" > "$_tmpd/paths"
   case ${_failon:-} in ''|low|medium|high|critical) ;; *) die "--fail-on: low|medium|high|critical" ;; esac
+  while IFS= read -r _sp; do
+    [ -n "$_sp" ] && shav_emit scan_start "$_sp"
+  done < "$_tmpd/paths"
   _rc=0; _cnt=0
   while IFS= read -r _p; do
     [ -n "$_p" ] || continue
@@ -562,7 +625,12 @@ sh_scan() {
   while IFS="$(printf '\t')" read -r _tag _tp _tn _ts _tt _td; do
     [ -n "$_tp" ] || continue
     shav_emit on_detect "$_tp" "$_tn" "$_ts" "$_tt" "$_td"
-    if [ "$_quar" = 1 ]; then quarantine_add "$_tp" "$_tn" >> "$_tmpd/out" || :; fi
+    if [ "$_quar" = 1 ]; then
+      _qm=$(quarantine_add "$_tp" "$_tn" 2>/dev/null) || _qm=""
+      [ -n "$_qm" ] && printf '%s\n' "$_qm" >> "$_tmpd/out"
+      _qid=""; case $_qm in *"$(printf '\t')"*) _qid=${_qm##*"$(printf '\t')"} ;; esac
+      shav_emit on_quarantine "$_tp" "$_qid" "$_tn" "$_ts"
+    fi
   done < "$_tmpd/finds"
   _nsc=$(awk -F'\t' '$1=="DONE"{split($2,a,"=");s+=a[2]} END{print s+0}' "$_tmpd/out")
   _nt=$(awk -F'\t' '$1=="DONE"{split($4,a,"=");t+=a[2]} END{print t+0}' "$_tmpd/out")
@@ -771,10 +839,159 @@ sh_check() {   # check <файл> [--json] [--no-log]
 
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
+
+# --- плагины: команда shav plugin (API 2) ---
+plugin_meta_or() { # <файл> <ключ> — значение или «—»
+  _v=$(plugin_meta_val "$1" "$2"); printf '%s' "${_v:--}"
+}
+
+plugin_scan() { # индекс: id, имя, версия, api, состояние, источник, теги, описание
+  mkdir -p -- "$PLUG_STATE" 2>/dev/null || :
+  : > "$PLUG_INDEX.tmp"
+  _seen=" "
+  for _pd in "$PLUG_USER" "$PLUG_SYS"; do
+    [ -d "$_pd" ] || continue
+    _src=система; [ "$_pd" = "$PLUG_USER" ] && _src=пользователь
+    for _pf in "$_pd"/*.sh; do
+      [ -f "$_pf" ] || continue
+      _id=$(plugin_id "$_pf")
+      case "$_seen" in *" $_id "*) continue ;; esac
+      _seen="$_seen$_id "
+      _nm=$(plugin_meta_val "$_pf" name); _nm=${_nm:-$_id}
+      _ver=$(plugin_meta_val "$_pf" version); _ver=${_ver:-0}
+      _api=$(plugin_meta_val "$_pf" api); _api=${_api:-1}
+      _tags=$(plugin_meta_val "$_pf" tags); _tags=${_tags:--}
+      _ds=$(plugin_meta_val "$_pf" description); _ds=${_ds:--}
+      _st=вкл; plugin_disabled "$_id" && _st=выкл
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$_id" "$_nm" "$_ver" "$_api" "$_st" "$_src" "$_tags" "$_ds" >> "$PLUG_INDEX.tmp"
+    done
+  done
+  mv -f -- "$PLUG_INDEX.tmp" "$PLUG_INDEX"
+}
+
+plugin_set() { # <id> on|off
+  _id=$1; _want=$2
+  plugin_find "$_id" >/dev/null || die "плагин не найден: $_id"
+  mkdir -p -- "$PLUG_STATE" 2>/dev/null || :
+  [ -f "$PLUG_DISABLED" ] || : > "$PLUG_DISABLED"
+  if [ "$_want" = off ]; then
+    if plugin_disabled "$_id"; then echo "уже выключен: $_id"; else
+      printf '%s\n' "$_id" >> "$PLUG_DISABLED"; echo "выключен: $_id"; fi
+  else
+    if plugin_disabled "$_id"; then
+      grep -vxF -- "$_id" "$PLUG_DISABLED" > "$PLUG_DISABLED.tmp" 2>/dev/null || :
+      mv -f -- "$PLUG_DISABLED.tmp" "$PLUG_DISABLED"
+      echo "включён: $_id"
+    else echo "уже включён: $_id"; fi
+  fi
+}
+
+plugin_list_json() {
+  _tot=0; _on=0
+  printf '{"tool":"shav","version":"%s","api":%s,"plugins":[' "$VERSION" "$SHAV_API"
+  while IFS="$(printf '\t')" read -r _id _nm _ver _api _st _src _tags _ds; do
+    _tot=$((_tot+1))
+    if [ "$_st" = вкл ]; then _en=true; _on=$((_on+1)); else _en=false; fi
+    [ "$_tot" -gt 1 ] && printf ','
+    printf '{"id":"%s","name":"%s","version":"%s","api":%s,"enabled":%s,"source":"%s","tags":"%s","description":"%s"}' \
+      "$(shav_json_str "$_id")" "$(shav_json_str "$_nm")" "$(shav_json_str "$_ver")" "${_api:-1}" "$_en" \
+      "$(shav_json_str "$_src")" "$(shav_json_str "$_tags")" "$(shav_json_str "$_ds")"
+  done < "$PLUG_INDEX"
+  printf '],"total":%s,"enabled":%s}\n' "$_tot" "$_on"
+}
+
+plugin_doctor() {
+  _bad=0; _warn=0
+  echo "shav $VERSION — плагины (API $SHAV_API)"
+  if [ -d "$PLUG_SYS" ]; then
+    echo "[ок] системный каталог: $PLUG_SYS"
+  else
+    echo "[!!] нет системного каталога: $PLUG_SYS"; _bad=1
+  fi
+  [ -d "$PLUG_USER" ] && echo "[ок] пользовательский: $PLUG_USER" \
+    || echo "[~~] пользовательский каталог не создан: $PLUG_USER (не обязателен)"
+  plugin_scan
+  _n=$(awk 'END{print NR+0}' "$PLUG_INDEX")
+  _off=$(awk -F'\t' '$5 == "выкл" {n++} END{print n+0}' "$PLUG_INDEX")
+  echo "[ок] проиндексировано: $_n (выключено: $_off)"
+  _old=$(awk -F'\t' '($4+0) < 2 {n++} END{print n+0}' "$PLUG_INDEX")
+  [ "$_old" = 0 ] && echo "[ок] все плагины на API 2" \
+    || { echo "[~~] плагинов на старом API: $_old (работают, но без метаданных)"; _warn=1; }
+  _dup=$(awk -F'\t' '{c[$2]++; if (c[$2] == 2) d++} END{print d+0}' "$PLUG_INDEX")
+  [ "$_dup" = 0 ] && echo "[ок] имена уникальны" \
+    || { echo "[~~] одинаковые имена у $_dup плагинов"; _warn=1; }
+  if [ -r "$PLUG_DISABLED" ]; then
+    while IFS= read -r _d; do
+      [ -n "$_d" ] || continue
+      plugin_find "$_d" >/dev/null || { echo "[~~] в списке выключенных неизвестный плагин: $_d"; _warn=1; }
+    done < "$PLUG_DISABLED"
+  fi
+  if ( : >> "$PLUG_STATE/.write" ) 2>/dev/null; then
+    rm -f -- "$PLUG_STATE/.write" 2>/dev/null || :
+    echo "[ок] состояние записывается: $PLUG_STATE"
+  else
+    echo "[!!] нет записи в $PLUG_STATE"; _bad=1
+  fi
+  [ "${SHAV_NO_PLUGINS:-}" = 1 ] && echo "[~~] SHAV_NO_PLUGINS=1 — плагины сейчас отключены"
+  if [ "$_bad" = 0 ]; then
+    [ "$_warn" = 0 ] && echo "итог: всё в порядке" || echo "итог: замечаний $_warn, ошибок нет"
+    return 0
+  fi
+  echo "итог: есть ошибки" >&2
+  return 1
+}
+
+sh_plugin() {
+  _sub=${1:-list}
+  case $_sub in
+    list|ls)
+      shift || :
+      plugin_scan
+      if [ "${1:-}" = --json ]; then plugin_list_json; return 0; fi
+      _n=$(awk 'END{print NR+0}' "$PLUG_INDEX")
+      _on=$(awk -F'\t' '$5 == "вкл" {n++} END{print n+0}' "$PLUG_INDEX")
+      printf 'Плагины shav (API %s): %s · включено %s · выключено %s\n' \
+        "$SHAV_API" "$_n" "$_on" "$((_n-_on))"
+      echo "системные: $PLUG_SYS"
+      echo "пользовательские: $PLUG_USER"
+      echo
+      while IFS="$(printf '\t')" read -r _id _nm _ver _api _st _src _tags _ds; do
+        printf '%s %s (api %s, %s, %s) — %s\n' "$_id" "$_ver" "$_api" "$_st" "$_src" "$_ds"
+      done < "$PLUG_INDEX"
+      ;;
+    info)
+      shift || :
+      _id=${1:-}; [ -n "$_id" ] || die "plugin info: нужен id"
+      _f=$(plugin_find "$_id") || die "плагин не найден: $_id"
+      _st=вкл; plugin_disabled "$_id" && _st=выкл
+      printf 'плагин:      %s\n' "$_id"
+      printf 'файл:        %s\n' "$_f"
+      printf 'имя:         %s\n' "$(plugin_meta_or "$_f" name)"
+      printf 'версия:      %s\n' "$(plugin_meta_or "$_f" version)"
+      printf 'api:         %s\n' "$(plugin_meta_or "$_f" api)"
+      printf 'теги:        %s\n' "$(plugin_meta_or "$_f" tags)"
+      printf 'описание:    %s\n' "$(plugin_meta_or "$_f" description)"
+      printf 'состояние:   %s\n' "$_st"
+      printf 'размер:      %s строк\n' "$(wc -l < "$_f" | tr -d ' ')"
+      printf 'события:     %s\n' "$(grep -oE 'shav_on[[:space:]]+[a-z_]+' "$_f" 2>/dev/null | awk '{print $2}' | sort -u | tr '\n' ' ')"
+      ;;
+    on|enable|off|disable)
+      shift || :
+      _id=${1:-}; [ -n "$_id" ] || die "plugin on|off: нужен id"
+      case $_sub in on|enable) plugin_set "$_id" on ;; *) plugin_set "$_id" off ;; esac
+      ;;
+    doctor) plugin_doctor ;;
+    path) printf '%s\n%s\n' "$PLUG_SYS" "$PLUG_USER" ;;
+    *) die "plugin: list [--json] | info <id> | on <id> | off <id> | doctor | path" ;;
+  esac
+}
+
 if [ "$cmd" = scan ]; then sh_scan "$@"; exit $?; fi
 if [ "$cmd" = check ]; then sh_check "$@"; exit $?; fi
 if [ "$cmd" = stats ]; then sh_stats "$@"; exit $?; fi
 if [ "$cmd" = conf ]; then sh_conf "$@"; exit $?; fi
+if [ "$cmd" = plugin ]; then sh_plugin "$@"; exit $?; fi
 if [ "$cmd" = update-check ]; then sh_update_check "$@"; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = stats ]; then shift; sh_db_stats; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = verify ]; then shift; sh_db_verify; exit $?; fi
