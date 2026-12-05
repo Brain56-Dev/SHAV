@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# core-py/shav-core-py — shav 4.1.0: ФЛАГМАНСКОЕ ядро (Python 3, только stdlib).
+# core-py/shav-core-py — shav 4.2.0: ФЛАГМАНСКОЕ ядро (Python 3, только stdlib).
 #
 # РОЛЬ В ПРОЕКТЕ (см. obsidian: «Ядро Python», docs/STRUCTURE.md)
 #   С 3.0.0 это ядро скана ПО УМОЛЧАНИЮ (conf: engine_default=py) и единственное
@@ -73,7 +73,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-SHAV_VERSION = "4.1.0"
+SHAV_VERSION = "4.2.0"
 UA = f"shav-net/{SHAV_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -214,7 +214,7 @@ SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
 def load_db_sqlite(path):
-    """База в SQLite (4.1.0): таблица sigs(kind, value, name, severity).
+    """База в SQLite (4.2.0): таблица sigs(kind, value, name, severity).
     Читаем через stdlib sqlite3 в режиме только-чтение: файл не блокируем."""
     db = DB()
     db.file = path
@@ -234,7 +234,7 @@ def load_db_sqlite(path):
 
 def load_db(path):
     """Разбор базы. Формат текста: H|M|B|R|F|значение|Имя|severity; поля режем
-    С КОНЦА (в regex бывает '|'). С 4.1.0 понимаем и SQLite (по сигнатуре
+    С КОНЦА (в regex бывает '|'). С 4.2.0 понимаем и SQLite (по сигнатуре
     файла): приложение может держать базу в обоих видах."""
     db = DB()
     db.file = path

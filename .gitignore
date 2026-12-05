@@ -4,3 +4,6 @@ __pycache__/
 .venv/
 *.lnk
 *.tar.gz
+/dist/
+RELEASE_NOTES.md
+.dbsrc/

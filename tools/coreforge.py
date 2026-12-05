@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tools/coreforge.py — Конструктор ядер shav 4.1.0 («shav forge»).
+# tools/coreforge.py — Конструктор ядер shav 4.2.0 («shav forge»).
 #
 # Что делает: собирает СВОЕ ядро скана на одном из трёх языков, встраивая
 # только выбранные модули. Готовое ядро говорит тем же протоколом, что и
@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 LANGS = {

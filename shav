@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.1.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.2.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.1.0"
+VERSION="4.2.0"
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
 SELF=$0
@@ -461,8 +461,12 @@ sh_net() { # net doctor|sources|update|fetch|build
       ;;
     sources) sh_dbsources list "$@" ;;
     update)  sh_db_update "$@" ;;
-    fetch)   sh_dbsources fetch "$@" ;;
-    build)   sh_db_build "$@" ;;
+    fetch)
+      case " $* " in *" --src "*) ;; *) set -- --src "$SHAV_STATE/dbsrc" "$@" ;; esac
+      sh_dbsources fetch "$@" ;;
+    build)
+      case " $* " in *" --src "*) ;; *) set -- --src "$SHAV_STATE/dbsrc" "$@" ;; esac
+      sh_db_build "$@" ;;
     *) die "net: doctor | sources | update | fetch | build" ;;
   esac
 }

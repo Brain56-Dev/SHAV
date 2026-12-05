@@ -1,4 +1,4 @@
-# lib/report.awk — 4.1.0. Превращает вывод ядра (THREAT/QMOV/DONE) в отчёт.
+# lib/report.awk — 4.2.0. Превращает вывод ядра (THREAT/QMOV/DONE) в отчёт.
 # Режимы (-v mode=): json — полный отчёт, jsonl — строка аудита, gate — число
 # находок не ниже порога (-v failon=low|medium|high|critical).
 # Вход: файл вывода ядра; -v pathfile= — файл со списком путей сканирования.
