@@ -1,5 +1,49 @@
 # История изменений shav
 
+## 4.3.1 — 2026-12-06
+
+Ещё 30 плагинов: детект, интеграции, отчёты для CI и мониторинга. Всего — 62.
+
+### Детект и эвристики поверх ядра
+- `elf_packed_sections` — ELF с подписями упаковщиков (UPX, MPRESS, aspack).
+- `hidden_elf` — ELF со скрытым именем (начинается с точки).
+- `dangerous_shebang` — интерпретатор вне стандартных каталогов или отсутствует.
+- `script_obfuscation` — скрипт, который скачивает и сразу запускает код
+  (`curl … | sh`, `base64 -d … | sh`); не дублирует `Heuristic.Script-Base64`.
+- `new_binary_watch` — новый ELF (sha256) с находкой `New.Binary`.
+- `repeat_offender` — повторная находка по тому же адресу (`Recurring.Threat`).
+- `severity_escalation` — вспышка критических находок (`Cluster.Multiple-Critical`).
+
+### Политики
+- `setuid_unusual_path`, `world_writable_etc`, `autostart_persistence`,
+  `downloads_policy`, `quarantine_integrity`, `stale_scan_warn`,
+  `alert_dedup_window`.
+
+### Отчёты
+- `report_json`, `sarif_export` (SARIF 2.1.0), `junit_export` (JUnit XML),
+  `html_dashboard` (SVG-полосы), `trend_weekly`, `severity_timeline`,
+  `quarantine_csv` (реестр карантина).
+
+### Уведомления и интеграции
+- `discord_alert`, `matrix_alert`, `ntfy_alert`, `gotify_alert`,
+  `github_issue` (issue на critical, по умолчанию выкл.).
+
+### Мониторинг
+- `statsd_metric`, `influx_line`, `zabbix_sender`, `healthcheck_ping`.
+
+Все плагины с внешним сервисом молчат без настройки и не блокируют скан;
+журнальные проверяют сокет и работают под `timeout`.
+
+### Совместимость
+- Имена находок плагинов не пересекаются с эвристиками ядра; дублирующий
+  плагин двойного расширения заменён на `dangerous_shebang`, потому что
+  `Heuristic.Double-Ext` уже даёт ядро.
+
+### Тесты
+- Секция 19: ожидание 62 плагинов.
+- Секция 20: артефакты SARIF/JUnit/JSON/dashboard, детект shebang и
+  «скачал-и-запустил», повторная находка, реестр карантина.
+
 ## 4.3.0 — 2026-12-06
 
 Плагины API 2 (30 новых), документация для разработчиков и wiki.

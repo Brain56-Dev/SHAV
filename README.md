@@ -1,4 +1,4 @@
-# shav 4.3.0 — собственный антивирус
+# shav 4.3.1 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -66,7 +66,7 @@ core-cpp/core.cpp          ядро C++17: обслуживание базы
 lib/                       связка: карантин, report.awk, ed25519, ClamAV
 db/signatures.db           база (2 хэша, 4 regex, 1 имя)
 conf/shav.conf             настройки (engine_default=py)
-plugins/*.sh               плагины API 2: 32 штуки, события и хелперы
+plugins/*.sh               плагины API 2: 62 штуки, события и хелперы
 systemd/                   юниты таймеров скана и обновления базы
 tui/shav_tui.py            TUI (curses, stdlib)
 gui/shav_gui.py            GUI (GTK3/PyGObject, stdlib + gi)
@@ -78,9 +78,9 @@ obsidian/shav-vault        база знаний проекта (Obsidian)
 Подробности — `docs/STRUCTURE.md`, `docs/DEVELOPERS.md`, `docs/PLUGINS.md`;
 wiki проекта: <https://github.com/Brain56-Dev/SHAV/wiki>.
 
-## Плагины (4.3.0)
+## Плагины (4.3.1)
 
-32 плагина в каталоге `plugins/`: журналы JSONL/CSV, аудит и метрики,
+62 плагина в каталоге `plugins/`: журналы JSONL/CSV, аудит и метрики,
 уведомления (рабочий стол, терминал, Telegram, Slack, вебхук, почта), отчёты
 Markdown/HTML, политики (авто-карантин, бэкап, блокировка, лимит уведомлений),
 интеграции (Prometheus, Nagios, journald, syslog).
@@ -173,11 +173,15 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "4.3.0" && git push
+  && git commit -m "4.3.1" && git push
 ```
 
 ## История изменений
 Полный список — в [CHANGELOG.md](CHANGELOG.md).
+- **4.3.1** — ещё 30 плагинов (всего 62): детект поверх ядра (упакованный и
+  скрытый ELF, shebang, «скачал-и-запустил», setuid, автозапуск), отчёты SARIF
+  и JUnit для CI, JSON-отчёт и HTML-дашборд, интеграции Discord/Matrix/ntfy/
+  Gotify/GitHub, метрики StatsD/InfluxDB/Zabbix, проверка карантина.
 - **4.3.0** — плагины API 2 (метаданные, события `scan_start`/`on_quarantine`,
   хелперы, изоляция обработчиков), команда `shav plugin list|info|on|off|doctor`,
   каталог из 32 плагинов, документация `docs/DEVELOPERS.md` и `docs/PLUGINS.md`,
