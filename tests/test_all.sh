@@ -531,7 +531,7 @@ echo "   логотип SVG, install.sh, режимы панели GUI/TUI, ик
 echo "== 24. 4.6.1: версии ядер независимы от версии связки"
 HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\)".*/\1/p' shav | head -1)
 [ -n "$HV" ] || fail "4.6.1: не нашёл VERSION связки в shav"
-case $HV in 4.6.1) ;; *) fail "4.6.1: версия связки $HV, ждали 4.6.1" ;; esac
+case $HV in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
 ./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
 grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
 grep -q 'ядро py:.*shav-core-py 2.1.1' "$T/ver24" || fail "4.6.1: py-ядро не 2.1.1"
@@ -544,5 +544,22 @@ grep -q 'CORE_VERSION = "2.1.1"' core-py/shav-core-py || fail "4.6.1: в py-яд
 grep -q 'shav-scan 0.5.1' core-rs/src/main.rs || fail "4.6.1: в rs-ядре нет версии 0.5.1"
 grep -q 'shav-db 0.5.1' core-cpp/core.cpp || fail "4.6.1: в cpp-ядре нет версии 0.5.1"
 echo "   связка $HV, ядра py 2.1.1 · rs 0.5.1 · cpp 0.5.1, совпадений нет — ок"
+
+
+echo "== 25. 4.6.2: логотип-контур и удаление Windows из исходников"
+[ -f assets/shav-logo.svg ] || fail "4.6.2: нет assets/shav-logo.svg"
+grep -q '<path' assets/shav-logo.svg || fail "4.6.2: логотип не контурный SVG"
+grep -q 'fill-rule="evenodd"' assets/shav-logo.svg || fail "4.6.2: у контура нет evenodd"
+grep -q '<rect' assets/shav-logo.svg && fail "4.6.2: в логотипе остались пиксельные rect"
+[ -f assets/shav-logo-light.svg ] || fail "4.6.2: нет белой версии логотипа"
+[ -f assets/shav-logo-96.png ] || fail "4.6.2: нет PNG 96 для GUI"
+[ ! -d win ] || fail "4.6.2: каталог win/ всё ещё в исходниках"
+[ ! -f tools/mkwin.sh ] || fail "4.6.2: tools/mkwin.sh всё ещё в исходниках"
+[ ! -d assets/brand ] || fail "4.6.2: старые варианты логотипа не удалены"
+if grep -qi 'windows' README.md docs/STRUCTURE.md docs/DEVELOPERS.md .gitignore; then
+  fail "4.6.2: в доках остались упоминания Windows"
+fi
+grep -q 'assets/shav-logo.svg' install.sh || fail "4.6.2: install.sh не ставит логотип"
+echo "   логотип-контур, PNG, win/ и mkwin.sh удалены, доки чисты — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

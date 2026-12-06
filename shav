@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.6.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.6.2 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.6.1"
+VERSION="4.6.2"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта

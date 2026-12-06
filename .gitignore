@@ -7,7 +7,6 @@ __pycache__/
 /dist/
 RELEASE_NOTES.md
 .dbsrc/
-/dist-win/
 db/*.sqlite
 db/*.sqlite-wal
 db/*.sqlite-shm

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh 4.6.1 — интеграция shav в систему (Arch и любой Linux с systemd-user).
+# install.sh 4.6.2 — интеграция shav в систему (Arch и любой Linux с systemd-user).
 # По умолчанию — пользовательская установка в ~/.local, root не нужен.
 #
 #   ./install.sh                 пользовательская (~/.local)
@@ -105,9 +105,6 @@ install -d "$IDIR" "$DDIR"
 if [ -f assets/shav-logo.svg ]; then
   install -m644 assets/shav-logo.svg "$IDIR/shav.svg"
   install -m644 assets/shav-logo.svg "$APP/shav.svg"
-elif [ -f assets/shav.svg ]; then
-  install -m644 assets/shav.svg "$IDIR/shav.svg"
-  install -m644 assets/shav.svg "$APP/shav.svg"
 fi
 cat > "$DDIR/shav.desktop" <<DESKTOP
 [Desktop Entry]

@@ -190,20 +190,6 @@ shav db build --src DIR --sign ~/.config/shav/db_sign.key
 GDK_BACKEND=x11 xvfb-run -a python3 gui/shav_gui.py --smoke --shots /tmp/shav-shots
 ```
 
-## Windows (бета)
-
-Портативная сборка для Windows не публикуется в релизах: собирается локально
-и лежит в `dist-win/` (каталог в `.gitignore`).
-
-```sh
-sh tools/mkwin.sh          # в Linux/WSL → dist-win/shav-<версия>-win64.zip
-```
-
-Внутри — Python embeddable, `shav.cmd`, `shav.py`, ядро `core-py`, `lib`,
-база, конфиг и каталог плагинов. Поддерживаются `scan`, `check`, `db`,
-`plugin`, `stats`, `doctor`, `net`, `selftest`; sh-хуки плагинов, TUI и GUI
-в бете недоступны. Подробности — [`win/README-WINDOWS.md`](win/README-WINDOWS.md).
-
 ## AUR
 PKGBUILD в корне готов к отправке:
 ```bash
@@ -216,8 +202,7 @@ git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
 Полный список — в [CHANGELOG.md](CHANGELOG.md).
 - **4.5.0** — мини-глобальное обновление: `shav plugin new` (заготовка
   плагина), фильтры каталога (`--tags`, `--enabled`, `--user`), TUI-экран
-  плагинов с пользовательским каталогом и переключателем `t`, бета-сборка для
-  Windows (`win/`, `tools/mkwin.sh`, локальный архив).
+  плагинов с пользовательским каталогом и переключателем `t`.
 - **4.3.1** — ещё 30 плагинов (всего 62): детект поверх ядра (упакованный и
   скрытый ELF, shebang, «скачал-и-запустил», setuid, автозапуск), отчёты SARIF
   и JUnit для CI, JSON-отчёт и HTML-дашборд, интеграции Discord/Matrix/ntfy/

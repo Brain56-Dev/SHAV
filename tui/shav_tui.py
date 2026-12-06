@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re, thread
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "4.6.1"
+VERSION = "4.6.2"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"
@@ -348,18 +348,18 @@ ROLE_OF_SEV = {"critical": "err", "high": "err", "medium": "warn", "low": "dim"}
 # Бренд: пиксельная морда волка (24×24 → 12×12 полублоками) для боковой панели.
 # В узком режиме — только этот знак; в широком — знак и названия экранов.
 RAIL_LOGO = (
-    "   ▓    ▓   ",
-    "  ███  ███  ",
-    " ▓████████▓ ",
-    "  ▓██████▓  ",
-    " ██████████ ",
-    " █oo████oo█ ",
-    "▓██████████▓",
-    "▓██████████▓",
-    " ██████████ ",
-    "  ▓██████▓  ",
-    "   ▓████▓   ",
-    "    ▓██▓    ",
+    "    ▓    ",
+    " ▓▓ ░ ▓▓ ",
+    "  ▓███▓░ ",
+    " █▓███▓█ ",
+    " ███████ ",
+    "▓██▓█▓██▓",
+    "▓ ▓░█░▓░▓",
+    "█░  ░  ░█",
+    "▓▓  █  ▓▓",
+    " █  ▓  █ ",
+    "  ▓   ▓  ",
+    "     ░   ",
 )
 RAIL_MARK = ("▄█▄", "▀█▀")
 
