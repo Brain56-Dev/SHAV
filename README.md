@@ -81,7 +81,7 @@ core-py/shav-core-py       ядро Python: скан по умолчанию, э
 core-rs/src/main.rs        ядро Rust: быстрый скан (свой mini-regex Pike VM)
 core-cpp/core.cpp          ядро C++17: обслуживание базы
 lib/                       связка: карантин, report.awk, ed25519, ClamAV
-db/signatures.db           база (2 хэша, 4 regex, 1 имя)
+db/signatures.db           база: ~2.6 тыс. сигнатур из открытых IOC (4.6.4-signatures)
 conf/shav.conf             настройки (engine_default=py)
 plugins/*.sh               плагины API 2: 62 штуки, события и хелперы
 systemd/                   юниты таймеров скана и обновления базы

@@ -568,7 +568,7 @@ P26="$T/p26"; mkdir -p "$P26/db"
 cp db/signatures.db "$P26/db/signatures.db"
 env SHAV_DB="$P26/db" ./shav db verify > "$T/dbv26.out" 2> "$T/dbv26.err"
 [ "$?" = 0 ] || fail "4.6.3: db verify упал"
-grep -q 'записей: 7' "$T/dbv26.out" || fail "4.6.3: в выводе db verify нет итога"
+grep -q 'записей:' "$T/dbv26.out" || fail "4.6.3: в выводе db verify нет итога"
 if grep -qi 'FutureWarning\|Warning' "$T/dbv26.err"; then
   fail "4.6.3: db verify пишет предупреждения в stderr: $(cat "$T/dbv26.err")"
 fi
@@ -586,5 +586,17 @@ assert hit, "regex с [[:space:]] не матчится после трансл�
 PYEOF26
 echo "   db verify, нет предупреждений, compile_regex с POSIX-классом — ок"
 
+
+
+echo "== 27. 4.6.4-signatures: база пополнена из открытых IOC"
+CNT=$(grep -cE '^(H|M|R|F)\|' db/signatures.db)
+[ "$CNT" -gt 1000 ] || fail "4.6.4: в базе мало записей ($CNT)"
+grep -q '^H|275a021bbf' db/signatures.db || fail "4.6.4: нет EICAR-хэша"
+grep -q 'EICAR-Test-String' db/signatures.db || fail "4.6.4: нет EICAR-строки"
+grep -q 'Neo23x0' db/signatures.db || fail "4.6.4: нет источника в шапке базы"
+P27="$T/p27"; mkdir -p "$P27/db"; cp db/signatures.db "$P27/db/signatures.db"
+env SHAV_DB="$P27/db" ./shav db verify > /dev/null 2> "$T/v27.err" || fail "4.6.4: db verify упал"
+[ -s "$T/v27.err" ] && fail "4.6.4: db verify пишет в stderr"
+echo "   база: $CNT записей, EICAR на месте, verify чист — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
