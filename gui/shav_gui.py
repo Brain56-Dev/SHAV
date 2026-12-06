@@ -9,6 +9,7 @@
 Флаги:   --version  --smoke  --shots DIR
 """
 
+import base64
 import json
 import os
 import shutil
@@ -18,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "1.1"
+VERSION = "1.2"
 APP_ID = "org.shav.Gui"
 UI_FONT = '"Inter", "Cantarell", "Noto Sans", sans-serif'
 
@@ -27,7 +28,7 @@ try:
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk, Pango
+    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 except Exception as exc:  # pragma: no cover - зависит от системы
     sys.stderr.write(
         "shav-gui: нужен GTK3 и PyGObject.\n"
@@ -71,6 +72,31 @@ SEV_COLORS = {
     "low": "#0369a1",
 }
 
+# Логотип: пиксельная морда волка в бейдже (24×24), PNG 96×96 в base64 —
+# чтобы не зависеть от librsvg и наличия файлов рядом со скриптом.
+LOGO_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABfUlEQVR42u3du3ECMRAAUGICIkISxzTA"
+    "UIJrcBFu0AU5I4MMEhIu4KyR1vq9ndkUrfYFmhM63WYjhBBCPGO3P9xL5sfx/DZLj9d6fQAAAAAwMsBy"
+    "Ap9f3y9ZG2Rt/LV6AQAAAADA3xueClB6wqnjpdYPAAAAADMBpBacC5A64dzfz50PAAAAAMwEIAEAkADm"
+    "AYh+EOqtod3/IwYAAAAABTfjLLoAAAAAMA5A6c200XPZLwAAAAAYGWC72xfN6AZF1wsAAAAAMwEs8/Rz"
+    "e5utL6K59QMAAAAAAAAAAAAA0CNA9OHa2TbjlgkAAAAAAAAAAAAAQIsAmhibAAAAAAAAAAAAAAC0CFD7"
+    "BYzfyzU0a7/AAQAAAAA9AUSDpDZw7bBsbZDubksBAAAAgMDLu0cD6O72dAAAAABo+MKm6AevXIDhb8wC"
+    "AAAAgECA0iC5i3DtjwgBAAAAwMwA/71It/YxUQAAAAAAUO8i2NrzAwAAAICWAVqL8MOwAgAAMS/AA0jW"
+    "Dy8HqqKaAAAAAElFTkSuQmCC"
+)
+
+
+def logo_pixbuf(size=None):
+    """GdkPixbuf с логотипом; size — сторона в пикселях (соседние, без сглаживания)."""
+    data = base64.b64decode(LOGO_PNG_B64)
+    loader = GdkPixbuf.PixbufLoader()
+    loader.write(data)
+    loader.close()
+    pb = loader.get_pixbuf()
+    if size and size != pb.get_width():
+        pb = pb.scale_simple(size, size, GdkPixbuf.InterpType.NEAREST)
+    return pb
+
 CSS = b"""
 * { font-family: %s; }
 window, .background { background-color: #f3f5f8; color: #0f172a; }
@@ -87,6 +113,14 @@ headerbar button { border-radius: 8px; }
 .sidebar row:selected { background: #e8f0fe; color: #1a56db; }
 .sidebar row:selected label { color: #1a56db; }
 .sidebar .section { color: #9aa4b2; font-size: 10px; font-weight: 700; padding: 14px 14px 4px; }
+.sidebar .brand { padding: 8px 6px 12px; }
+.brand-name { font-size: 17px; font-weight: 800; color: #0f172a; letter-spacing: 0.4px; }
+.brand-ver { font-size: 10px; color: #9aa4b2; }
+.side-toggle { border-radius: 8px; padding: 2px; min-width: 0; min-height: 0; color: #64748b; }
+.side-toggle:hover { background: #eef2f7; }
+.sidebar.compact { padding: 10px 4px; }
+.sidebar.compact .brand { padding: 6px 2px 10px; }
+.sidebar.compact row { padding: 9px 2px; margin: 1px 2px; }
 .card { background: #ffffff; border: 1px solid #e6eaf0; border-radius: 14px; padding: 18px; }
 .card:hover { border-color: #d7dde8; }
 .card-title { color: #64748b; font-size: 12px; font-weight: 600; }
@@ -204,6 +238,10 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.set_default_size(1180, 760)
         self.set_size_request(940, 620)
         self.set_icon_name("security-high")
+        try:
+            self.set_icon(logo_pixbuf(64))
+        except Exception:
+            pass
         self.scan_proc = None
         self.pulse_id = None
         self.toast_id = None
@@ -219,6 +257,8 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.set_titlebar(self.header)
         self._build_ui()
         self.add_accel_group(self._build_accels())
+        rc, out, _err = run(["conf", "get", "gui_sidebar"], 20)
+        self._apply_sidebar(out.strip() if rc == 0 else "full")
         self.refresh_all()
 
     def _build_accels(self):
@@ -232,6 +272,9 @@ class ShavWindow(Gtk.ApplicationWindow):
             key, mod = Gtk.accelerator_parse(f"<Control>{i}")
             ag.connect(key, mod, Gtk.AccelFlags.VISIBLE,
                        lambda *_a, n=name: (self.show_page(n), True)[1])
+        key, mod = Gtk.accelerator_parse("<Control>b")
+        ag.connect(key, mod, Gtk.AccelFlags.VISIBLE,
+                   lambda *_: (self.toggle_sidebar(), True)[1])
         return ag
 
     # ---------------------------------------------------------------- header
@@ -279,7 +322,8 @@ class ShavWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------- ui
     def _build_ui(self):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        body = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.body_paned = body
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(140)
@@ -287,8 +331,12 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.stack.set_vexpand(True)
 
         sidebar = self._build_sidebar()
-        body.pack_start(sidebar, False, False, 0)
-        body.pack_start(self.stack, True, True, 0)
+        body.pack1(sidebar, False, False)
+        body.pack2(self.stack, True, True)
+        body.set_wide_handle(False)
+        body.set_position(220)
+        body.set_hexpand(True)
+        body.set_vexpand(True)
         root.pack_start(body, True, True, 0)
 
         self.toast_label = label("", xalign=0.5)
@@ -340,7 +388,31 @@ class ShavWindow(Gtk.ApplicationWindow):
     def _build_sidebar(self):
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         side.get_style_context().add_class("sidebar")
-        side.set_size_request(212, -1)
+        side.set_size_request(220, -1)
+        self.sidebar = side
+        self.sidebar_mode = "full"
+        self._nav_rows = []      # (row, box, label, title)
+        self._section_rows = []
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand.get_style_context().add_class("brand")
+        self.brand = brand
+        self.brand_logo = Gtk.Image.new_from_pixbuf(logo_pixbuf(28))
+        self.brand_logo.set_valign(Gtk.Align.CENTER)
+        brand.pack_start(self.brand_logo, False, False, 0)
+        self.brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.brand_text.set_valign(Gtk.Align.CENTER)
+        self.brand_text.pack_start(label("shav", "brand-name"), False, False, 0)
+        self.brand_text.pack_start(label("антивирус · " + VERSION, "brand-ver"), False, False, 0)
+        brand.pack_start(self.brand_text, True, True, 0)
+        self.side_toggle = Gtk.Button()
+        self.side_toggle.get_style_context().add_class("side-toggle")
+        self.side_toggle.set_relief(Gtk.ReliefStyle.NONE)
+        self.side_toggle.set_valign(Gtk.Align.CENTER)
+        self.side_toggle.connect("clicked", lambda *_: self.toggle_sidebar())
+        brand.pack_end(self.side_toggle, False, False, 0)
+        side.pack_start(brand, False, False, 0)
+
         self.nav = Gtk.ListBox()
         self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav.set_activate_on_single_click(True)
@@ -353,31 +425,66 @@ class ShavWindow(Gtk.ApplicationWindow):
             row.set_activatable(False)
             row.add(label(title.upper(), "section"))
             self.nav.add(row)
+            self._section_rows.append(row)
 
-        def item(name, title, icon):
+        def item(name, title, icon, key=""):
             row = Gtk.ListBoxRow()
             row.page_name = name
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU)
             img.set_pixel_size(16)
             box.pack_start(img, False, False, 0)
-            box.pack_start(label(title), True, True, 0)
+            lab = label(title)
+            box.pack_start(lab, True, True, 0)
             row.add(box)
             self.nav.add(row)
+            self._nav_rows.append((row, box, lab, title, key, img))
             return row
 
         section("Обзор")
-        item("dashboard", "Сводка", "view-grid-symbolic")
-        item("scan", "Скан", "system-search-symbolic")
+        item("dashboard", "Сводка", "view-grid-symbolic", "^1")
+        item("scan", "Скан", "system-search-symbolic", "^2")
         section("Защита")
-        item("threats", "Угрозы", "security-high-symbolic")
-        item("quarantine", "Карантин", "user-trash-symbolic")
-        item("database", "База", "drive-harddisk-symbolic")
-        item("log", "Журнал", "document-open-recent-symbolic")
+        item("threats", "Угрозы", "security-high-symbolic", "^3")
+        item("quarantine", "Карантин", "user-trash-symbolic", "^4")
+        item("database", "База", "drive-harddisk-symbolic", "^5")
+        item("log", "Журнал", "document-open-recent-symbolic", "^6")
         section("Система")
-        item("settings", "Настройки", "preferences-system-symbolic")
-        item("about", "О программе", "help-about-symbolic")
+        item("settings", "Настройки", "preferences-system-symbolic", "^7")
+        item("about", "О программе", "help-about-symbolic", "^8")
         return side
+
+    def _apply_sidebar(self, mode, persist=False):
+        """full — иконки и текст, compact — только иконки."""
+        mode = "compact" if mode == "compact" else "full"
+        self.sidebar_mode = mode
+        compact = mode == "compact"
+        self.sidebar.set_size_request(-1, -1)
+        self.body_paned.set_position(48 if compact else 220)
+        ctx = self.sidebar.get_style_context()
+        (ctx.add_class if compact else ctx.remove_class)("compact")
+        self.brand_text.set_visible(not compact)
+        self.brand.set_orientation(Gtk.Orientation.VERTICAL if compact
+                                   else Gtk.Orientation.HORIZONTAL)
+        self.brand.set_halign(Gtk.Align.CENTER if compact else Gtk.Align.FILL)
+        self.brand_logo.set_from_pixbuf(logo_pixbuf(22 if compact else 28))
+        self.side_toggle.set_image(Gtk.Image.new_from_icon_name(
+            "pan-end-symbolic" if compact else "pan-start-symbolic", Gtk.IconSize.MENU))
+        self.side_toggle.set_tooltip_text(
+            "Развернуть панель (Ctrl+B)" if compact else "Свернуть панель (Ctrl+B)")
+        for row, box, lab, title, key, img in self._nav_rows:
+            lab.set_visible(not compact)
+            img.set_hexpand(compact)
+            img.set_halign(Gtk.Align.CENTER if compact else Gtk.Align.START)
+            box.set_halign(Gtk.Align.FILL)
+            row.set_tooltip_text("%s — %s" % (title, key) if compact else None)
+        for row in self._section_rows:
+            row.set_visible(not compact)
+        if persist:
+            async_run(["conf", "set", f"gui_sidebar={mode}"], lambda *_a: None, 30)
+
+    def toggle_sidebar(self):
+        self._apply_sidebar("full" if self.sidebar_mode == "compact" else "compact", persist=True)
 
     def _make_page(self, name, scroll=True):
         if scroll:
