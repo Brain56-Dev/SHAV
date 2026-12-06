@@ -20,9 +20,16 @@
 - Реестр действий: 360.
 
 ### Windows (бета, локальная сборка)
-- `win/shav.py` — CLI для Windows: `scan`, `check`, `db`, `plugin`, `stats`,
-  `doctor`, `net`, `selftest`, `version`; пути `%APPDATA%`/`%LOCALAPPDATA%`,
-  карантин, журнал `state\logs\scan.jsonl`, JSON-отчёт.
+- `win/shav.py` — CLI для Windows: `scan`, `check`, `db`, `plugin`,
+  `quarantine`, `stats`, `doctor`, `net`, `selftest`, `version`; пути
+  `%APPDATA%`/`%LOCALAPPDATA%`, карантин, журнал `state\logs\scan.jsonl`,
+  JSON-отчёт.
+- `shav quarantine list [--json] | restore <id|all> | purge --yes` — реестр
+  карантина (`manifest.db`), возврат файлов на исходные пути.
+- `win/shav-menu.bat` — меню для двойного щелчка: скан папки, Загрузок,
+  Рабочего стола, проверка файла, скан с карантином, база, плагины, карантин,
+  диагностика; JSON-отчёты в `%LOCALAPPDATA%\shav\reports`, папку можно
+  перетащить на файл.
 - `win/shav.cmd` — запуск с `runtime\python.exe` или системным Python.
 - `tools/mkwin.sh` — портативный архив `shav-<версия>-win64.zip` с Python
   embeddable; каталог `dist-win/` в `.gitignore`.

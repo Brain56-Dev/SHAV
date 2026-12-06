@@ -6,6 +6,7 @@ GitHub: архив собран локально скриптом `tools/mkwin.s
 ## Что внутри
 
 ```
+shav-menu.bat       интерактивное меню (двойной щелчок)
 shav.cmd            запуск (находит runtime\python.exe или системный Python)
 shav.py             CLI: scan, check, db, plugin, stats, doctor, net, selftest
 runtime\            Python 3.12 embeddable — ничего устанавливать не нужно
@@ -28,9 +29,32 @@ shav scan C:\Users --json
 shav scan C:\Users --quarantine --fail-on high
 shav db info
 shav plugin list --tags log
+shav quarantine list
+shav quarantine restore all
 shav stats --json
 shav doctor
 ```
+
+## Меню для двойного щелчка
+
+`shav-menu.bat` — обёртка над `shav.cmd` для тех, кто не хочет набирать команды:
+
+```
+1. Сканировать папку (ввести путь)
+2. Сканировать Загрузки
+3. Сканировать Рабочий стол
+4. Проверить один файл
+5. База сигнатур (инфо, целостность, миграция, обновление)
+6. Плагины (список, фильтры, диагностика, заготовка)
+7. Диагностика и версия
+8. Открыть папку карантина
+0. Выход
+```
+
+Скан пишет JSON-отчёт в `%LOCALAPPDATA%\shav\reports\scan-<дата>-<время>.json`
+и показывает путь к нему; код возврата печатается словами (находок нет /
+есть находки / сработал порог). Можно перетащить папку на `shav-menu.bat` —
+она просканируется сразу, без меню.
 
 Пути по умолчанию (переопределяются `SHAV_CONF`, `SHAV_DB`, `SHAV_STATE`):
 
@@ -48,6 +72,8 @@ shav doctor
   и имени, эвристики ядра (entropy, ELF, ZIP, PE), кэш вердиктов, `--json`,
   `--fail-on`, `--progress`, `--quarantine`;
 - SQLite-база: `db info|stats|verify|migrate|export-text|dedup|delta|vacuum|count`;
+- карантин: `quarantine list [--json]`, `restore <id|all>`, `purge --yes`
+  (файлы кладутся в `state\quarantine\`, исходный путь — в `manifest.db`);
 - плагины: список, метаданные, включение и выключение (`plugin on/off`);
 - журнал сканов `state\logs\scan.jsonl`, сводка `stats`, диагностика `doctor`;
 - сеть: `net sources`, `doctor`, `update` (если задан `db_update_url`).

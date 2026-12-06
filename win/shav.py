@@ -624,6 +624,112 @@ def cmd_plugin(argv):
     raise Fail("plugin: list | info <id> | new <id> | on|off <id> | doctor | path")
 
 
+def quar_read():
+    man = os.path.join(QUAR, "manifest.db")
+    rows = []
+    if not os.path.exists(man):
+        return rows
+    try:
+        with open(man, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line:
+                    continue
+                p = line.split("|", 3)
+                if len(p) == 4:
+                    rows.append(p)
+    except OSError:
+        pass
+    return rows
+
+
+def quar_write(rows):
+    man = os.path.join(QUAR, "manifest.db")
+    os.makedirs(QUAR, exist_ok=True)
+    with open(man, "w", encoding="utf-8") as f:
+        for qid, path, name, ts in rows:
+            f.write("%s|%s|%s|%s\n" % (qid, path, name, ts))
+
+
+def cmd_quarantine(argv):
+    sub = argv[0] if argv else "list"
+    rows = quar_read()
+    if sub == "list":
+        alive = [r for r in rows if os.path.exists(os.path.join(QUAR, r[0]))]
+        if "--json" in argv:
+            print(json.dumps({"tool": "shav", "version": VERSION, "dir": QUAR,
+                              "total": len(alive),
+                              "items": [{"id": r[0], "path": r[1], "name": r[2],
+                                         "ts": r[3]} for r in alive],
+                              "ok": True}, ensure_ascii=False))
+            return 0
+        if not alive:
+            print("карантин пуст (%s)" % QUAR)
+            return 0
+        print("карантин: %d объектов (%s)" % (len(alive), QUAR))
+        for qid, path, name, ts in alive:
+            print("  %s  %s  %s  <- %s" % (ts, qid, name, path))
+        stale = len(rows) - len(alive)
+        if stale:
+            print("  (устаревших записей: %d — файлов уже нет)" % stale)
+        return 0
+    if sub == "restore":
+        want = [a for a in argv[1:] if not a.startswith("--")]
+        if not want:
+            raise Fail("quarantine restore <id|all>")
+        if want[0] == "all":
+            targets = list(rows)
+        else:
+            targets = [r for r in rows if r[0] == want[0]]
+            if not targets:
+                raise Fail("в карантине нет записи: %s" % want[0])
+        rest = [r for r in rows if r not in targets]
+        done = skipped = failed = 0
+        for qid, path, name, ts in targets:
+            src = os.path.join(QUAR, qid)
+            if not os.path.exists(src):
+                skipped += 1
+                continue
+            if os.path.exists(path):
+                print("пропуск, файл уже на месте: %s" % path, file=sys.stderr)
+                skipped += 1
+                rest.append([qid, path, name, ts])
+                continue
+            try:
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                shutil.move(src, path)
+                try:
+                    os.chmod(path, 0o666)
+                except OSError:
+                    pass
+                done += 1
+            except OSError as e:
+                print("ошибка: %s (%s)" % (path, e), file=sys.stderr)
+                failed += 1
+                rest.append([qid, path, name, ts])
+        quar_write(rest)
+        print("возвращено: %d, пропущено: %d, ошибок: %d" % (done, skipped, failed))
+        return 0 if not failed else 1
+    if sub == "purge":
+        if "--yes" not in argv:
+            raise Fail("quarantine purge --yes (удаление безвозвратно)")
+        n = failed = 0
+        for qid, path, name, ts in rows:
+            p = os.path.join(QUAR, qid)
+            try:
+                if os.path.exists(p):
+                    os.chmod(p, 0o666)
+                    os.remove(p)
+                    n += 1
+            except OSError as e:
+                print("ошибка: %s (%s)" % (qid, e), file=sys.stderr)
+                failed += 1
+        quar_write([])
+        print("удалено из карантина: %d" % n)
+        return 0 if not failed else 1
+    raise Fail("quarantine: list | restore <id|all> | purge --yes")
+
+
 def cmd_stats(argv):
     as_json = "--json" in argv
     counts = db_counts()
@@ -733,6 +839,7 @@ def usage():
   shav check <файл> [--json]
   shav db info | stats | verify | migrate | export-text | dedup | delta | vacuum | count
   shav plugin list [--json] [--tags T] [--enabled] [--user] | info <id> | on|off <id> | doctor | path
+  shav quarantine list [--json] | restore <id|all> | purge --yes
   shav stats [--json]
   shav net sources | doctor | update | check
   shav doctor
@@ -770,6 +877,8 @@ def main(argv):
             return cmd_db(rest)
         if cmd == "plugin":
             return cmd_plugin(rest)
+        if cmd == "quarantine":
+            return cmd_quarantine(rest)
         if cmd == "stats":
             return cmd_stats(rest)
         if cmd == "doctor":

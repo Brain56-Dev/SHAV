@@ -31,7 +31,7 @@ PY
 ls "$OUT/runtime" | head -5
 
 echo "[3/5] файлы shav"
-cp win/shav.py win/shav.cmd "$OUT/"
+cp win/shav.py win/shav.cmd win/shav-menu.bat "$OUT/"
 cp -r core-py "$OUT/core-py"
 mkdir -p "$OUT/lib"
 for f in dbstore.py dbsources.py ed25519.py clamav2shav.py; do
