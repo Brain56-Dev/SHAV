@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re, thread
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "4.5.0"
+VERSION = "4.5.1"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"
@@ -611,7 +611,7 @@ class App:
             h, w = self.size()
             self.scr.addstr(h // 2, 2, "ошибка экрана: %s" % e, self.c("err"))
         self.footer()
-        if self.overlay: self.overlay["fn"](self)
+        if self.overlay: self.overlay["fn"]()
         self.scr.noutrefresh(); curses.doupdate()
 
     # ---------------------------------------------------------- модалки -----
@@ -734,6 +734,58 @@ class App:
             elif k == curses.KEY_DOWN: st["cur"] = min(max(0, len(m) - 1), st["cur"] + 1)
             elif 32 <= k < 256: st["q"] += chr(k)
             st["cur"] = min(st["cur"], max(0, len(m) - 1))
+        self.overlay = None; return r
+
+    def m_browse(self, title, start="", want="any"):
+        """Проводник: Enter — войти в каталог / выбрать файл, s — взять каталог,
+        h — домой, Esc — отмена. Возвращает путь или None."""
+        if self.headless: return start or str(HOME)
+        cur = os.path.abspath(os.path.expanduser(start or str(HOME)))
+        if not os.path.isdir(cur): cur = os.path.dirname(cur) or str(HOME)
+        st = {"cur": 0}
+        def entries():
+            try: names = sorted(os.listdir(cur))
+            except OSError: names = []
+            dirs = [n for n in names if os.path.isdir(os.path.join(cur, n))]
+            files = [n for n in names if not os.path.isdir(os.path.join(cur, n))]
+            out = []
+            if os.path.dirname(cur) != cur: out.append("..")
+            out += [n + "/" for n in dirs] + files
+            return out
+        hh = min(self.h - 6, max(8, self.h - 10)); ww = min(84, self.w - 6)
+        y0 = (self.h - hh) // 2; x0 = (self.w - ww) // 2
+        def draw():
+            items = entries()
+            iy, ix, iw = self._box(y0, x0, hh, ww, title, "accent")
+            try: self.scr.addstr(iy, ix, cur[:iw - 1], self.c("dim"))
+            except curses.error: pass
+            vis = items[:hh - 5]
+            for i, it in enumerate(vis):
+                mark = self.gl()["rt"] if i == st["cur"] else " "
+                try: self.scr.addstr(iy + 1 + i, ix, "%s %s" % (mark, it[:iw - 3]),
+                                     self.c("sel", rev=(i == st["cur"])))
+                except curses.error: pass
+            self.scr.addstr(iy + hh - 3, ix,
+                            "Enter — войти/выбрать · s — этот каталог · h — домой · Esc — отмена",
+                            self.c("dim"))
+        self.overlay = {"fn": draw}
+        while True:
+            self.frame()
+            k = self.scr.getch(); items = entries()
+            st["cur"] = min(st["cur"], max(0, len(items) - 1))
+            if k in (KEY_ESC,): r = None; break
+            if k in (ord("h"), ord("H")): cur = str(HOME); st["cur"] = 0; continue
+            if k in (ord("s"), ord("S")): r = cur; break
+            if k == KEY_ENT:
+                if not items: continue
+                name = items[st["cur"]]
+                if name == "..": cur = os.path.dirname(cur); st["cur"] = 0
+                elif name.endswith("/"): cur = os.path.join(cur, name[:-1]); st["cur"] = 0
+                else: r = os.path.join(cur, name); break
+            elif k == curses.KEY_UP: st["cur"] = max(0, st["cur"] - 1)
+            elif k == curses.KEY_DOWN: st["cur"] = min(max(0, len(items) - 1), st["cur"] + 1)
+            elif k == curses.KEY_NPAGE: st["cur"] = min(max(0, len(items) - 1), st["cur"] + 10)
+            elif k == curses.KEY_PPAGE: st["cur"] = max(0, st["cur"] - 10)
         self.overlay = None; return r
 
     # ------------------------------------------------------ скан (поток) ----
@@ -966,6 +1018,8 @@ def h_scan_start(app, quar=False, jsonx=False):
     app.scan = {"proc": p, "path": path, "t0": time.time(), "threats": 0, "seen": 0,
                 "done": False, "rc": None, "quar": quar, "jsonx": jsonx, "tail": ""}
     app.push_hist(path); app.toast("скан запущен: " + path)
+    cli(["logs", "line", "scan", "TUI: скан %s%s" % (path, " (в карантин)" if quar else "")],
+        timeout=20)
 
 def h_scan_cancel(app):
     sc = app.scan
@@ -978,6 +1032,10 @@ def h_scan_cancel(app):
 def h_scan_path_input(app):
     v = app.m_input("Путь для скана", app.scan_path or HOME)
     if v: app.scan_path = v.strip(); app.toast("путь: " + app.scan_path)
+
+def h_scan_browse(app):
+    v = app.m_browse("Обзор: выбери файл или каталог", app.scan_path or str(HOME))
+    if v: app.scan_path = v; app.toast("путь: " + v)
 
 def h_scan_preset(app, path): app.scan_path = path; app.toast("путь: " + path)
 
@@ -1989,6 +2047,7 @@ A("sc-start-quar", "scan", "Скан с карантином", "h_scan_start", {
 A("sc-start-json", "scan", "Скан с JSON-отчётом", "h_scan_start", {"jsonx": True}, key="j", safe=False)
 A("sc-cancel", "scan", "Остановить скан", "h_scan_cancel", {}, key="x", safe=False)
 A("sc-path", "scan", "Задать путь", "h_scan_path_input", {}, key="p", input=True)
+A("sc-browse", "scan", "Обзор: выбрать файл или каталог", "h_scan_browse", {}, key="O", input=True)
 A("sc-p-home", "scan", "Путь: домашняя папка", "h_scan_preset", {"path": HOME})
 A("sc-p-downloads", "scan", "Путь: Downloads", "h_scan_preset", {"path": os.path.join(HOME, "Downloads")})
 A("sc-p-docs", "scan", "Путь: Documents", "h_scan_preset", {"path": os.path.join(HOME, "Documents")})
@@ -2238,7 +2297,8 @@ SCREENS = {
                   "hints": [("2", "скан"), ("3", "угрозы"), ("4", "карантин"), ("5", "база"),
                             ("6", "обновл."), ("7", "журнал"), ("8", "конфиг")], "primary": None},
     "scan": {"title": "Скан", "draw": s_scan, "table": None,
-             "hints": [("s", "начать"), ("Q", "+карантин"), ("p", "путь"), ("g", "порог"), ("x", "стоп")],
+             "hints": [("s", "начать"), ("Q", "+карантин"), ("p", "путь"), ("O", "обзор"),
+                       ("g", "порог"), ("x", "стоп")],
              "primary": "sc-start"},
     "threats": {"title": "Угрозы", "draw": s_threats, "table": "threats",
                 "hints": [("v", "sev"), ("y", "тип"), ("s", "сорт"), ("q", "в карантин"), ("e", "выгрузка")],
@@ -2391,11 +2451,10 @@ def main(argv):
             rep.append(_smoke(app))
         curses.wrapper(_go)
         print("SMOKE OK:", rep[0] if rep else "нет отчёта"); return 0
+    cli(["logs", "line", "tui", "старт TUI"])
     curses.wrapper(lambda scr: run(App(scr, theme=theme)))
+    cli(["logs", "line", "tui", "выход из TUI"])
     return 0
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
 
 # --- патч: поиск по реестру (отдельный обработчик, а не переиспользование) ---
 def h_k_search(app):
@@ -2404,3 +2463,7 @@ def h_k_search(app):
 for _a in ACTIONS:
     if _a["id"] == "k-search": _a["h"] = "h_k_search"
 HANDLERS["h_k_search"] = h_k_search
+
+# точка входа — после всех патчей реестра, иначе они не успевают примениться
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

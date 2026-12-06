@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build.sh 4.5.0 — улучшенный сборщик/инсталлер ядер shav.
+# build.sh 4.5.1 — улучшенный сборщик/инсталлер ядер shav.
 #
 #   bash build.sh                 собрать все ядра
 #   bash build.sh --only db|rs|py собрать одно ядро

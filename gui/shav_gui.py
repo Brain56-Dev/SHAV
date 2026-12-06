@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.1"
 APP_ID = "org.shav.Gui"
 UI_FONT = '"Inter", "Cantarell", "Noto Sans", sans-serif'
 
@@ -218,14 +218,28 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.header = self._build_header()
         self.set_titlebar(self.header)
         self._build_ui()
+        self.add_accel_group(self._build_accels())
         self.refresh_all()
+
+    def _build_accels(self):
+        ag = Gtk.AccelGroup()
+        key, mod = Gtk.accelerator_parse("<Control>r")
+        ag.connect(key, mod, Gtk.AccelFlags.VISIBLE,
+                   lambda *_: (self.refresh_all(), True)[1])
+        pages = ("dashboard", "scan", "threats", "quarantine",
+                 "database", "log", "settings", "about")
+        for i, name in enumerate(pages, start=1):
+            key, mod = Gtk.accelerator_parse(f"<Control>{i}")
+            ag.connect(key, mod, Gtk.AccelFlags.VISIBLE,
+                       lambda *_a, n=name: (self.show_page(n), True)[1])
+        return ag
 
     # ---------------------------------------------------------------- header
     def _build_header(self):
         hb = Gtk.HeaderBar()
         hb.set_show_close_button(True)
         hb.set_title("shav")
-        hb.set_subtitle("антивирус · GTK3")
+        hb.set_subtitle(f"антивирус · GTK3 · {VERSION}")
         hb.set_has_subtitle(True)
 
         menu_btn = Gtk.MenuButton()
@@ -292,14 +306,36 @@ class ShavWindow(Gtk.ApplicationWindow):
         root.pack_start(footer, False, False, 0)
         self.add(root)
 
-        self._page_dashboard()
-        self._page_scan()
-        self._page_threats()
-        self._page_quarantine()
-        self._page_database()
-        self._page_log()
-        self._page_settings()
-        self._page_about()
+        # Страницы строятся по требованию: запуск и переключение вкладок не ждут,
+        # пока соберутся все таблицы и формы.
+        self._builders = {
+            "dashboard": self._page_dashboard,
+            "scan": self._page_scan,
+            "threats": self._page_threats,
+            "quarantine": self._page_quarantine,
+            "database": self._page_database,
+            "log": self._page_log,
+            "settings": self._page_settings,
+            "about": self._page_about,
+        }
+        self._loaders = {
+            "quarantine": self.load_quarantine,
+            "database": self.load_db,
+            "log": self.load_log,
+            "settings": self.load_settings,
+            "about": self.load_about,
+        }
+        self._shown = set()
+        self._holders = {}
+        self._ensure_page("dashboard")
+        self._ensure_page("scan")
+        self._runlog("gui", "окно открыто")
+
+    def _runlog(self, kind, text):
+        """Строка в журнал запуска (logs/ДДММГГГГ-runN.log): shav logs line."""
+        if getattr(self, "smoke", False):
+            return
+        async_run(["logs", "line", kind, text], lambda *_a: None, 20)
 
     def _build_sidebar(self):
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -354,6 +390,7 @@ class ShavWindow(Gtk.ApplicationWindow):
             box.set_margin_end(26)
             sw.add(box)
             self.stack.add_named(sw, name)
+            self._holders[name] = sw
         else:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
             box.set_margin_top(24)
@@ -361,6 +398,7 @@ class ShavWindow(Gtk.ApplicationWindow):
             box.set_margin_start(26)
             box.set_margin_end(26)
             self.stack.add_named(box, name)
+            self._holders[name] = box
         self.pages[name] = box
         return box
 
@@ -437,9 +475,13 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.scan_path.set_placeholder_text("/home/пользователь или /путь/к/файлу")
         self.scan_path.set_hexpand(True)
         row.pack_start(self.scan_path, True, True, 0)
-        folder = Gtk.Button(label="Каталог…")
+        folder = Gtk.Button(label="Обзор папки…")
+        folder.set_image(Gtk.Image.new_from_icon_name("folder-open-symbolic", Gtk.IconSize.BUTTON))
+        folder.set_always_show_image(True)
         folder.connect("clicked", self._choose_folder)
-        fileb = Gtk.Button(label="Файл…")
+        fileb = Gtk.Button(label="Обзор файла…")
+        fileb.set_image(Gtk.Image.new_from_icon_name("document-open-symbolic", Gtk.IconSize.BUTTON))
+        fileb.set_always_show_image(True)
         fileb.connect("clicked", self._choose_file)
         row.pack_start(folder, False, False, 0)
         row.pack_start(fileb, False, False, 0)
@@ -459,6 +501,15 @@ class ShavWindow(Gtk.ApplicationWindow):
         opts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         self.quar_cb = Gtk.CheckButton(label="Помещать находки в карантин")
         opts.pack_start(self.quar_cb, False, False, 0)
+        opts.pack_start(label("Порог:", "muted"), False, False, 0)
+        self.failon_combo = Gtk.ComboBoxText()
+        for item in ("не задан", "low", "medium", "high", "critical"):
+            self.failon_combo.append_text(item)
+        self.failon_combo.set_active(0)
+        opts.pack_start(self.failon_combo, False, False, 0)
+        self.progress_cb = Gtk.CheckButton(label="Подробный прогресс")
+        self.progress_cb.set_active(True)
+        opts.pack_start(self.progress_cb, False, False, 0)
         path_card.pack_start(opts, False, False, 0)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -524,7 +575,7 @@ class ShavWindow(Gtk.ApplicationWindow):
         cell.set_property("text", sev)
         cell.set_property("foreground", SEV_COLORS.get(sev, "#475569"))
 
-    def _choose_folder(self):
+    def _choose_folder(self, _btn=None):
         dlg = Gtk.FileChooserDialog(title="Каталог для скана", transient_for=self,
                                     action=Gtk.FileChooserAction.SELECT_FOLDER)
         dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Выбрать", Gtk.ResponseType.OK)
@@ -532,7 +583,7 @@ class ShavWindow(Gtk.ApplicationWindow):
             self.scan_path.set_text(dlg.get_filename())
         dlg.destroy()
 
-    def _choose_file(self):
+    def _choose_file(self, _btn=None):
         dlg = Gtk.FileChooserDialog(title="Файл для проверки", transient_for=self,
                                     action=Gtk.FileChooserAction.OPEN)
         dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Выбрать", Gtk.ResponseType.OK)
@@ -838,6 +889,41 @@ class ShavWindow(Gtk.ApplicationWindow):
         self.log_scroll.set_visible(count > 0)
 
     # --------------------------------------------------------------- settings
+    SETTINGS_GROUPS = ("Общие", "Скан", "База и сеть", "Уведомления", "Журналы", "Интерфейс", "Прочее")
+    SETTINGS_HINTS = {
+        "on_detect_action": "report — только сообщать, quarantine — сразу в карантин",
+        "color": "auto/yes/no — цветной вывод в терминале",
+        "scan_max_file_mb": "файлы больше этого размера пропускаются",
+        "scan_exclude": "каталоги через запятую, которые не сканируются",
+        "scan_heuristics": "набор эвристик: entropy, elf, zip, tar, dbl",
+        "scan_cache": "1 — запоминать вердикты по sha256 между сканами",
+        "regex_max_kb": "сколько КБ файла читать для regex-сигнатур",
+        "db_update_url": "адрес сборки базы; пусто — обновление выключено",
+        "db_update_mirrors": "зеркала через запятую на случай недоступности",
+        "db_update_pubkey": "публичный ключ ed25519 для проверки подписи",
+        "db_update_sha256": "ожидаемый sha256 файла базы (необязательно)",
+        "manifest_url": "адрес manifest.json с версией базы",
+        "notify_on": "threats — только при находках, always — всегда, never — никогда",
+        "notify_cmd": "команда уведомления (notify-send и т.п.)",
+        "engine_default": "py / rs / custom:/путь — какое ядро скана запускать",
+        "log_enabled": "1 — вести журнал запусков в state/logs",
+        "log_level": "info — команды и итог, debug — ещё и xtrace каждой команды",
+        "log_keep": "сколько файлов запусков хранить",
+        "tui_theme": "тема TUI (midnight, graphite, …)",
+        "gui_last_path": "последний путь скана в GUI",
+    }
+    SETTINGS_MAP = {
+        "on_detect_action": "Общие", "color": "Общие",
+        "scan_max_file_mb": "Скан", "scan_exclude": "Скан", "scan_heuristics": "Скан",
+        "scan_cache": "Скан", "regex_max_kb": "Скан", "engine_default": "Скан",
+        "db_update_url": "База и сеть", "db_update_mirrors": "База и сеть",
+        "db_update_pubkey": "База и сеть", "db_update_sha256": "База и сеть",
+        "manifest_url": "База и сеть",
+        "notify_on": "Уведомления", "notify_cmd": "Уведомления",
+        "log_enabled": "Журналы", "log_level": "Журналы", "log_keep": "Журналы",
+        "tui_theme": "Интерфейс", "gui_last_path": "Интерфейс",
+    }
+
     def _page_settings(self):
         box = self._make_page("settings")
         head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -846,32 +932,72 @@ class ShavWindow(Gtk.ApplicationWindow):
         save.get_style_context().add_class("suggested-action")
         save.connect("clicked", lambda _w: self.save_settings())
         head.pack_end(save, False, False, 0)
+        reload_btn = Gtk.Button(label="Перезагрузить")
+        reload_btn.connect("clicked", lambda _w: self.load_settings())
+        head.pack_end(reload_btn, False, False, 0)
         box.pack_start(head, False, False, 0)
-        box.pack_start(label("Правки пишутся в shav.conf через `shav conf set`.",
-                             "muted"), False, False, 0)
-        c = card(10)
-        self.settings_grid = Gtk.Grid(column_spacing=14, row_spacing=8)
-        c.pack_start(self.settings_grid, False, False, 0)
-        box.pack_start(c, False, False, 0)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.settings_search = Gtk.SearchEntry()
+        self.settings_search.set_placeholder_text("Фильтр по ключу или описанию…")
+        self.settings_search.set_hexpand(True)
+        self.settings_search.connect("search-changed", lambda _e: self._filter_settings())
+        bar.pack_start(self.settings_search, True, True, 0)
+        self.settings_count = label("", "muted")
+        bar.pack_end(self.settings_count, False, False, 0)
+        box.pack_start(bar, False, False, 0)
+
+        self.settings_notebook = Gtk.Notebook()
+        self.settings_notebook.set_scrollable(True)
+        box.pack_start(self.settings_notebook, True, True, 0)
+        self.settings_tabs = {}
+        for group in self.SETTINGS_GROUPS:
+            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+            grid.set_margin_top(12)
+            grid.set_margin_bottom(12)
+            grid.set_margin_start(12)
+            grid.set_margin_end(12)
+            sw = Gtk.ScrolledWindow()
+            sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sw.add(grid)
+            self.settings_notebook.append_page(sw, Gtk.Label(label=group))
+            self.settings_tabs[group] = grid
+        box.pack_start(label("Правки пишутся в shav.conf через `shav conf set`; "
+                             "подсказка — в подсказке к ключу.", "muted"), False, False, 0)
         self.conf_path = label(str(CONF), "mono muted", selectable=True)
         box.pack_start(self.conf_path, False, False, 0)
 
+    def _filter_settings(self):
+        q = (self.settings_search.get_text() or "").lower().strip()
+        visible = 0
+        for group, rows in self._settings_rows.items():
+            for key, box in rows:
+                show = not q or q in key.lower() or q in self.SETTINGS_HINTS.get(key, "").lower()
+                box.set_visible(show)
+                visible += 1 if show else 0
+        self.settings_count.set_text(f"{visible} из {len(self.settings_widgets)}")
+
     def load_settings(self):
-        for child in self.settings_grid.get_children():
-            self.settings_grid.remove(child)
+        for group, grid in self.settings_tabs.items():
+            for child in grid.get_children():
+                grid.remove(child)
+        self._settings_rows = {}
         self.settings_widgets.clear()
         self.settings_original.clear()
         rc, out, _err = run(["conf", "list"])
         if rc != 0:
-            self.settings_grid.add(label("Не удалось прочитать конфиг.", "bad"))
-            self.settings_grid.show_all()
+            grid = self.settings_tabs["Общие"]
+            grid.add(label("Не удалось прочитать конфиг.", "bad"))
+            grid.show_all()
             return
         combos = {
             "on_detect_action": ("report", "quarantine"),
             "notify_on": ("threats", "always", "never"),
             "color": ("auto", "yes", "no"),
+            "log_level": ("info", "debug"),
         }
-        index = 0
+        switches = ("scan_cache", "log_enabled")
+        rows = {}
         for line in out.splitlines():
             if "=" not in line:
                 continue
@@ -880,30 +1006,36 @@ class ShavWindow(Gtk.ApplicationWindow):
             if not key:
                 continue
             self.settings_original[key] = val
-            col = 0 if index % 2 == 0 else 2
-            row = index // 2
-            lab = label(key, "mono", xalign=0)
-            lab.set_size_request(150, -1)
-            self.settings_grid.attach(lab, col, row, 1, 1)
+            group = self.SETTINGS_MAP.get(key, "Прочее")
             if key in combos:
                 w = Gtk.ComboBoxText()
                 for opt in combos[key]:
                     w.append_text(opt)
                 w.set_active(combos[key].index(val) if val in combos[key] else 0)
-                w.set_hexpand(True)
-            elif key == "scan_cache":
+            elif key in switches:
                 w = Gtk.Switch()
                 w.set_active(val.strip() not in ("0", "", "no", "false"))
                 w.set_halign(Gtk.Align.START)
             else:
                 w = Gtk.Entry()
                 w.set_text(val)
-                w.set_hexpand(True)
+            w.set_hexpand(True)
+            w.set_tooltip_text(self.SETTINGS_HINTS.get(key, key))
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            box.pack_start(label(key, "mono", xalign=0), False, False, 0)
+            hint = self.SETTINGS_HINTS.get(key)
+            if hint:
+                box.pack_start(label(hint, "muted", xalign=0, wrap=True), False, False, 0)
+            box.pack_start(w, False, False, 0)
             self.settings_widgets[key] = w
-            self.settings_grid.attach(w, col + 1, row, 1, 1)
-            index += 1
-        self.settings_grid.set_column_spacing(22)
-        self.settings_grid.show_all()
+            rows.setdefault(group, []).append((key, box))
+        for group, items in rows.items():
+            grid = self.settings_tabs[group]
+            for i, (key, box) in enumerate(items):
+                grid.attach(box, i % 2, i // 2, 1, 1)
+        self._settings_rows = rows
+        self.settings_notebook.show_all()
+        self._filter_settings()
 
     def _widget_value(self, key):
         w = self.settings_widgets[key]
@@ -985,7 +1117,9 @@ class ShavWindow(Gtk.ApplicationWindow):
 
     # ------------------------------------------------------------------ data
     def refresh_stats(self):
-        rc, out, err = run(["stats", "--json"])
+        async_run(["stats", "--json"], self._stats_ready, 60)
+
+    def _stats_ready(self, rc, out, err):
         if rc != 0:
             self.hero_sub.set_text(err.strip() or "не удалось получить статистику")
             return
@@ -1026,11 +1160,9 @@ class ShavWindow(Gtk.ApplicationWindow):
     def refresh_all(self):
         self.status.set_text("Обновляю данные…")
         self.refresh_stats()
-        self.load_quarantine()
-        self.load_db()
-        self.load_log()
-        self.load_settings()
-        self.load_about()
+        for name in ("quarantine", "database", "log", "settings", "about"):
+            if name in self.pages and name in self._shown:
+                self._loaders[name]()
         self.status.set_text("Готово")
 
     # ------------------------------------------------------------------ scan
@@ -1045,6 +1177,14 @@ class ShavWindow(Gtk.ApplicationWindow):
         args = ["scan", path, "--json"]
         if self.quar_cb.get_active():
             args.append("--quarantine")
+        if self.progress_cb.get_active():
+            args.append("--progress")
+        gate = self.failon_combo.get_active_text()
+        if gate and gate != "не задан":
+            args += ["--fail-on", gate]
+        async_run(["conf", "set", f"gui_last_path={path}"], lambda *_a: None, 30)
+        self._runlog("scan", f"запуск: {path} · карантин {self.quar_cb.get_active()} "
+                             f"· порог {gate or 'нет'}")
         self.scan_btn.set_sensitive(False)
         self.cancel_btn.set_sensitive(True)
         self.progress.set_fraction(0)
@@ -1121,6 +1261,7 @@ class ShavWindow(Gtk.ApplicationWindow):
             detail = (err.strip() or out.strip() or "нет вывода").splitlines()[-1]
             self.toast(detail[:200], "bad")
             self.status.set_text("Ошибка")
+            self._runlog("scan", f"ошибка: {detail[:160]}")
             return
         findings = data.get("findings", [])
         for f in findings:
@@ -1134,6 +1275,8 @@ class ShavWindow(Gtk.ApplicationWindow):
         secs = data.get("seconds", 0)
         core = data.get("core", "?")
         self.progress.set_fraction(1.0)
+        self._runlog("scan", f"итог: проверено {scanned}, пропущено {skipped}, "
+                             f"находок {threats}, ядро {core}, код {rc}")
         self.scan_status.set_text(
             f"Готово: проверено {scanned}, пропущено {skipped}, находок {threats}, "
             f"{secs:.2f} с, ядро {core}")
@@ -1150,35 +1293,50 @@ class ShavWindow(Gtk.ApplicationWindow):
             self.toast(f"Найдено угроз: {threats}", "bad")
         else:
             self.toast("Угроз не найдено", "ok")
-        self.threat_store.clear()
-        for row in self.find_store:
-            self.threat_store.append(list(row))
-        self.threat_summary.set_text(
-            f"Последний скан: {path} · проверено {scanned} · находок {threats} · {secs:.2f} с")
+        if "threats" in self.pages:
+            self.threat_store.clear()
+            for row in self.find_store:
+                self.threat_store.append(list(row))
+            self.threat_summary.set_text(
+                f"Последний скан: {path} · проверено {scanned} · находок {threats} · {secs:.2f} с")
         self.refresh_stats()
-        self.load_quarantine()
-        self.load_log()
+        if "quarantine" in self.pages:
+            self.load_quarantine()
+        if "log" in self.pages:
+            self.load_log()
+
+    def _ensure_page(self, name):
+        if name in self.pages:
+            return True
+        builder = self._builders.get(name)
+        if builder is None:
+            return False
+        builder()
+        page = self.pages.get(name)
+        if page is not None:
+            # страница собрана после показа окна: без show_all() стек её не покажет.
+            # показываем именно этот элемент стека (ScrolledWindow/Box), а не внутренности
+            holder = self._holders.get(name) or page.get_parent() or page
+            holder.show_all()
+        return True
 
     # ------------------------------------------------------------------ misc
     def show_page(self, name):
+        self._ensure_page(name)
         for row in self.nav.get_children():
             if getattr(row, "page_name", None) == name:
                 self.nav.select_row(row)
                 break
         self.stack.set_visible_child_name(name)
+        loader = self._loaders.get(name)
+        if loader and name not in self._shown:
+            self._shown.add(name)
+            loader()
 
     def _on_nav(self, _lb, row):
         if row is None or not hasattr(row, "page_name"):
             return
-        self.stack.set_visible_child_name(row.page_name)
-        if row.page_name == "threats":
-            self.threat_summary.set_text(self.threat_summary.get_text())
-        elif row.page_name == "database":
-            pass
-        elif row.page_name == "log":
-            self.load_log()
-        elif row.page_name == "quarantine":
-            self.load_quarantine()
+        self.show_page(row.page_name)
 
     def check_updates(self):
         self.toast("Проверяю обновления…", "warn")
@@ -1212,6 +1370,8 @@ class ShavWindow(Gtk.ApplicationWindow):
     def run_smoke(self, shots=None, scan_path=None):
         self.smoke = True
         self.shots = shots
+        # снимки должны попадать в готовый кадр: без анимации переключения
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         if shots:
             os.makedirs(shots, exist_ok=True)
         if scan_path:
@@ -1222,7 +1382,7 @@ class ShavWindow(Gtk.ApplicationWindow):
         elif shots:
             self._smoke_queue = ["dashboard", "scan", "threats", "quarantine",
                                  "database", "log", "settings", "about"]
-            GLib.timeout_add(400, self._smoke_next)
+            GLib.timeout_add(1100, self._smoke_next)
         else:
             GLib.timeout_add(700, self._smoke_quit)
 
@@ -1246,8 +1406,8 @@ class ShavWindow(Gtk.ApplicationWindow):
             return False
         name = self._smoke_queue.pop(0)
         self._smoke_name = name
-        self.stack.set_visible_child_name(name)
-        GLib.timeout_add(450, self._smoke_shot)
+        self.show_page(name)
+        GLib.timeout_add(650, self._smoke_shot)
         return False
 
     def _smoke_shot(self):

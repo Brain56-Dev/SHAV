@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh 4.5.0 — интеграция shav в систему (Arch и любой Linux с systemd-user).
+# install.sh 4.5.1 — интеграция shav в систему (Arch и любой Linux с systemd-user).
 # По умолчанию — пользовательская установка в ~/.local, root не нужен.
 #
 #   ./install.sh                 пользовательская (~/.local)
@@ -48,6 +48,15 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   rm -f "$BIN/shav" "$BIN/shav-tui" "$BIN/shav-gui"
   rm -rf "$APP"
+  # ярлык и иконка GUI
+  _xd=${XDG_DATA_HOME:-$HOME/.local/share}
+  if [ "$MODE" = system ]; then _dd=$PREFIX/share/applications; _id=$PREFIX/share/icons/hicolor/scalable/apps
+  else _dd=$_xd/applications; _id=$_xd/icons/hicolor/scalable/apps; fi
+  rm -f "$_dd/shav.desktop" "$_id/shav.svg"
+  _dk=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+  [ -n "$_dk" ] || _dk=$HOME/Desktop
+  rm -f "$_dk/shav.desktop" 2>/dev/null || true
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$_dd" 2>/dev/null || true
   echo "shav удалён из $PREFIX (конфиг, база и карантин не тронуты)"
   if [ "$PURGE_DATA" = 1 ]; then
     rm -rf "$HOME/.config/shav" "$HOME/.local/share/shav" "$HOME/.local/state/shav"
@@ -84,6 +93,51 @@ install -m755 shav "$BIN/shav"
 chmod 755 "$BIN/shav-tui"
 { echo '#!/bin/sh'; echo 'exec "$(dirname "$0")/shav" gui "$@"'; } > "$BIN/shav-gui"
 chmod 755 "$BIN/shav-gui"
+
+# --- иконка и ярлык GUI: меню приложений (whisker/меню DE) и рабочий стол
+XDG_DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+if [ "$MODE" = system ]; then
+  DDIR=$PREFIX/share/applications; IDIR=$PREFIX/share/icons/hicolor/scalable/apps
+else
+  DDIR=$XDG_DATA/applications; IDIR=$XDG_DATA/icons/hicolor/scalable/apps
+fi
+install -d "$IDIR" "$DDIR"
+if [ -f assets/shav.svg ]; then
+  install -m644 assets/shav.svg "$IDIR/shav.svg"
+  install -m644 assets/shav.svg "$APP/shav.svg"
+fi
+cat > "$DDIR/shav.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=shav
+GenericName=Антивирус
+Comment=Сканирование файлов, база сигнатур и карантин
+Exec=$BIN/shav gui
+TryExec=$BIN/shav
+Icon=shav
+Terminal=false
+Categories=Utility;Security;System;
+Keywords=antivirus;scan;security;virus;shav;
+StartupNotify=true
+DESKTOP
+chmod 644 "$DDIR/shav.desktop"
+# рабочий стол: ярлык с правом запуска (XFCE требует и trusted-метаданные)
+DESK=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+if [ -z "$DESK" ]; then
+  DESK=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"/\1/p' "$HOME/.config/user-dirs.dirs" 2>/dev/null | head -1)
+fi
+DESK=${DESK:-$HOME/Desktop}
+[ "$DESK" = "$HOME" ] && DESK=$HOME/Desktop
+if [ -d "$DESK" ]; then
+  cp "$DDIR/shav.desktop" "$DESK/shav.desktop" 2>/dev/null || :
+  chmod 755 "$DESK/shav.desktop" 2>/dev/null || :
+  command -v gio >/dev/null 2>&1 && gio set "$DESK/shav.desktop" metadata::trusted true 2>/dev/null || :
+  echo "→ ярлык на рабочем столе: $DESK/shav.desktop"
+fi
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DDIR" 2>/dev/null || :
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "${IDIR%/scalable/apps}" 2>/dev/null || :
+echo "→ значок в меню приложений: shav (запускает shav gui)"
 
 # пользовательские каталоги и первый посев
 mkdir -p "$HOME/.config/shav" "$HOME/.local/share/shav/db" \

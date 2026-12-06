@@ -11,3 +11,4 @@ RELEASE_NOTES.md
 db/*.sqlite
 db/*.sqlite-wal
 db/*.sqlite-shm
+/logs/

@@ -33,8 +33,17 @@ shav db build --src DIR | verify | stats | delta | dedup | rollback | keygen | s
 shav net sources | doctor [URL] | update | fetch | build
 shav quarantine list | restore <id> | purge
 shav stats [--json] · conf list|get|set · update-check [--json]
+shav logs path | list | tail | open | clean          журналы запусков
 shav selftest | doctor | tui | gui | forge | engine | version
 ```
+
+## Журналы запусков
+Каждый запуск пишет `logs/ДДММГГГГ-runN.log` (дата и номер запуска за день):
+шапка, строки `cmd`, `scan`, `err`, `exit`. Каталог — `logs/` рядом с
+комплектом, иначе `~/.local/state/shav/logs`; переопределяется `log_dir` в
+конфиге и `SHAV_LOGDIR`. Ключи: `log_enabled` (1/0), `log_level` (info/debug),
+`log_keep` (сколько файлов хранить). Смотреть: `shav logs list` и
+`shav logs tail 50`; открыть: `shav logs open`.
 
 ## Сборка и pacman
 ```bash

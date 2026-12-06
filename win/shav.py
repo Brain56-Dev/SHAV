@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# shav.py — CLI shav для Windows (бета 4.5.0).
+# shav.py — CLI shav для Windows (бета 4.5.1).
 # Повторяет основные команды связки sh: scan, check, db, plugin, stats,
 # doctor, version, selftest, net. Плагины sh-хуков не исполняются (нет sh),
 # но каталог, метаданные и включение/выключение доступны.
@@ -13,7 +13,7 @@ import sys
 import time
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = "4.5.0"
+VERSION = "4.5.1"
 CORE = os.path.join(APP, "core-py", "shav-core-py")
 DBSTORE = os.path.join(APP, "lib", "dbstore.py")
 DBSOURCES = os.path.join(APP, "lib", "dbsources.py")
@@ -832,6 +832,192 @@ def cmd_net(argv):
     return rc
 
 
+# ------------------------------------------------------- журналы запусков (#10)
+# <logs>\ДДММГГГГ-runN.log: один файл на запуск, как в Linux-связке.
+_RUNLOG = {"path": None}
+
+
+def conf_get(key, default=""):
+    try:
+        with open(CONF, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(key + "="):
+                    val = line.split("=", 1)[1]
+                    return val if val else default
+    except OSError:
+        pass
+    return default
+
+
+def log_dir():
+    d = os.environ.get("SHAV_LOGDIR") or conf_get("log_dir", "")
+    return d or os.path.join(STATE, "logs")
+
+
+def rlog(kind, text):
+    path = _RUNLOG["path"]
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), kind, text))
+    except OSError:
+        pass
+
+
+def runlog_prune(keep=None):
+    d = log_dir()
+    try:
+        keep = int(keep if keep is not None else conf_get("log_keep", "50"))
+    except (TypeError, ValueError):
+        keep = 50
+    if keep <= 0:
+        return
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".log") and "-run" in n]
+    except OSError:
+        return
+    try:
+        names.sort(key=lambda n: os.path.getmtime(os.path.join(d, n)))
+    except OSError:
+        pass
+    for name in names[:-keep]:
+        path = os.path.join(d, name)
+        if path != _RUNLOG["path"]:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def runlog_start(argv):
+    if conf_get("log_enabled", "1") != "1":
+        return
+    # вложенный запуск (меню, GUI-скрипт уже открыли журнал) — дописываем в него
+    inherited = os.environ.get("SHAV_RUNLOG") or ""
+    if inherited and os.path.isdir(os.path.dirname(inherited) or "."):
+        _RUNLOG["path"] = inherited
+        rlog("start", "вложенный запуск: shav %s" % " ".join(argv))
+        return
+    d = log_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        return
+    day = time.strftime("%d%m%Y")
+    n = 1
+    while os.path.exists(os.path.join(d, "%s-run%d.log" % (day, n))):
+        n += 1
+    path = os.path.join(d, "%s-run%d.log" % (day, n))
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("# shav %s · запуск %s-run%d · %s\n"
+                    % (VERSION, day, n, time.strftime("%Y-%m-%dT%H:%M:%S")))
+            f.write("# argv: shav %s\n" % " ".join(argv))
+            f.write("# cwd: %s · pid: %s\n" % (os.getcwd(), os.getpid()))
+    except OSError:
+        return
+    _RUNLOG["path"] = path
+    os.environ["SHAV_RUNLOG"] = path
+    rlog("start", "запуск shav %s" % " ".join(argv))
+    runlog_prune()
+
+
+def cmd_logs(argv):
+    sub = argv[0] if argv else "list"
+    rest = argv[1:]
+    d = log_dir()
+    files = []
+    try:
+        files = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".log") and "-run" in n]
+    except OSError:
+        pass
+    files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+    if sub in ("path", "dir"):
+        print(d)
+        return 0
+    if sub in ("list", "ls"):
+        if not files:
+            print("журналов пока нет: %s" % d)
+            return 0
+        limit = 20
+        if rest:
+            try:
+                limit = max(1, int(rest[0]))
+            except ValueError:
+                limit = 20
+        for path in files[:limit]:
+            print("%8d  %s" % (os.path.getsize(path), os.path.basename(path)))
+        return 0
+    if sub in ("tail", "show"):
+        n = 40
+        name = ""
+        if rest:
+            try:
+                n = int(rest[0])
+                name = rest[1] if len(rest) > 1 else ""
+            except ValueError:
+                name = rest[0]
+        target = name or (files[0] if files else "")
+        if target and not os.path.isabs(target) and not os.path.exists(target):
+            target = os.path.join(d, target)
+        if not target or not os.path.exists(target):
+            print("журналов пока нет: %s" % d, file=sys.stderr)
+            return 1
+        print("# %s" % target)
+        try:
+            with open(target, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            print("shav: не прочитан журнал: %s" % e, file=sys.stderr)
+            return 1
+        for line in lines[-n:]:
+            print(line)
+        return 0
+    if sub == "open":
+        target = rest[0] if rest else (files[0] if files else "")
+        if target and not os.path.isabs(target):
+            target = os.path.join(d, target)
+        if not target or not os.path.exists(target):
+            print("журналов пока нет: %s" % d, file=sys.stderr)
+            return 1
+        print(target)
+        if hasattr(os, "startfile"):
+            try:
+                os.startfile(target)  # noqa: S606 — открыть в блокноте
+            except OSError:
+                pass
+        return 0
+    if sub in ("clean", "prune"):
+        keep = rest[0] if rest else None
+        runlog_prune(keep)
+        print("оставлено не больше %s файлов в %s" % (keep or conf_get("log_keep", "50"), d))
+        return 0
+    if sub in ("line", "add"):
+        target = os.environ.get("SHAV_RUNLOG") or (files[0] if files else "")
+        if not target:
+            runlog_start(["logs", "line"])
+            target = _RUNLOG["path"] or ""
+        _RUNLOG["path"] = target or None
+        rlog(rest[0] if rest else "info", rest[1] if len(rest) > 1 else "")
+        return 0
+    print("shav: logs: path | list [N] | tail [N] [файл] | open [файл] | clean [N]", file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    if argv and argv[0] != "logs":
+        mkdirs()
+        seed()
+        runlog_start(argv)
+        rlog("cmd", " ".join(argv))
+        rc = _dispatch(argv)
+        rlog("exit", "код %s" % rc)
+        return rc
+    return _dispatch(argv)
+
+
 def usage():
     print("""shav %s — антивирус (Windows beta)
 
@@ -840,6 +1026,7 @@ def usage():
   shav db info | stats | verify | migrate | export-text | dedup | delta | vacuum | count
   shav plugin list [--json] [--tags T] [--enabled] [--user] | info <id> | on|off <id> | doctor | path
   shav quarantine list [--json] | restore <id|all> | purge --yes
+  shav logs [path|list|tail|open|clean]            журналы запусков: ДДММГГГГ-runN.log
   shav stats [--json]
   shav net sources | doctor | update | check
   shav doctor
@@ -852,7 +1039,7 @@ def usage():
 """ % VERSION)
 
 
-def main(argv):
+def _dispatch(argv):
     mkdirs()
     seed()
     if not argv:
@@ -879,6 +1066,8 @@ def main(argv):
             return cmd_plugin(rest)
         if cmd == "quarantine":
             return cmd_quarantine(rest)
+        if cmd == "logs":
+            return cmd_logs(rest)
         if cmd == "stats":
             return cmd_stats(rest)
         if cmd == "doctor":
