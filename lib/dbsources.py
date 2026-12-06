@@ -45,7 +45,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-SHAV_VERSION = "4.6.3"
+SHAV_VERSION = "4.6.4"
 UA = f"shav-dbsources/{SHAV_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
 

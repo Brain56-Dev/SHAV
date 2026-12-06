@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh 4.6.3 — интеграция shav в систему (Arch и любой Linux с systemd-user).
+# install.sh 4.6.4 — интеграция shav в систему (Arch и любой Linux с systemd-user).
 # По умолчанию — пользовательская установка в ~/.local, root не нужен.
 #
 #   ./install.sh                 пользовательская (~/.local)
