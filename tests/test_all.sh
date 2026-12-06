@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_all.sh — тест-сьют shav 4.3.1: ed25519, ClamAV, ядро базы (дельты),
+# tests/test_all.sh — тест-сьют shav 4.5.0: ed25519, ClamAV, ядро базы (дельты),
 # selftest обоих ядер, связка (скан --json, карантин). Запускается CI и локально.
 set -eu
 cd "$(dirname "$0")/.."
@@ -305,15 +305,15 @@ assert hasattr(m, "db_is_sqlite") and hasattr(m, "upd_cached")
 print("   статус-бар ok/warn/err, экран net, счётчики, SQLite — ок")
 PYEOF4
 
-echo "== 19. 4.3.1: плагины API 2 — каталог, события, управление"
+echo "== 19. 4.5.0: плагины API 2 — каталог, события, управление"
 P19="$T/p19"; mkdir -p "$P19/db" "$P19/scan"
 cp db/signatures.db "$P19/db/signatures.db"
 printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$P19/scan/eicar.txt"
 S19="SHAV_CONF=$P19/conf SHAV_DB=$P19/db SHAV_STATE=$P19/st"
-env $S19 ./shav plugin list > "$T/plist19" 2>&1 || fail "4.3.1: plugin list"
-grep -q 'Плагины shav (API 2): 62' "$T/plist19" || fail "4.3.1: ждали 62 плагина"
-grep -q 'jsonl_log 1.0 (api 2, вкл' "$T/plist19" || fail "4.3.1: нет jsonl_log в списке"
-env $S19 ./shav plugin list --json > "$T/pjson19" 2>&1 || fail "4.3.1: plugin list --json"
+env $S19 ./shav plugin list > "$T/plist19" 2>&1 || fail "4.5.0: plugin list"
+grep -q 'Плагины shav (API 2): 62' "$T/plist19" || fail "4.5.0: ждали 62 плагина"
+grep -q 'jsonl_log 1.0 (api 2, вкл' "$T/plist19" || fail "4.5.0: нет jsonl_log в списке"
+env $S19 ./shav plugin list --json > "$T/pjson19" 2>&1 || fail "4.5.0: plugin list --json"
 python3 - "$T/pjson19" <<'PYEOF5'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -321,37 +321,37 @@ assert d["api"] == 2, d["api"]
 assert d["total"] == 62, d["total"]
 assert all(p["api"] == 2 for p in d["plugins"])
 PYEOF5
-env $S19 ./shav plugin info jsonl_log > "$T/pinfo19" 2>&1 || fail "4.3.1: plugin info"
-grep -q 'on_detect' "$T/pinfo19" || fail "4.3.1: info без списка событий"
-env $S19 ./shav plugin doctor > "$T/pdoc19" 2>&1 || fail "4.3.1: plugin doctor"
-grep -q 'всё в порядке' "$T/pdoc19" || fail "4.3.1: doctor не подтвердил состояние"
+env $S19 ./shav plugin info jsonl_log > "$T/pinfo19" 2>&1 || fail "4.5.0: plugin info"
+grep -q 'on_detect' "$T/pinfo19" || fail "4.5.0: info без списка событий"
+env $S19 ./shav plugin doctor > "$T/pdoc19" 2>&1 || fail "4.5.0: plugin doctor"
+grep -q 'всё в порядке' "$T/pdoc19" || fail "4.5.0: doctor не подтвердил состояние"
 
-env $S19 ./shav plugin off jsonl_log >/dev/null 2>&1 || fail "4.3.1: plugin off"
-env $S19 ./shav plugin list | grep -q 'jsonl_log 1.0 (api 2, выкл' || fail "4.3.1: off не отражён"
+env $S19 ./shav plugin off jsonl_log >/dev/null 2>&1 || fail "4.5.0: plugin off"
+env $S19 ./shav plugin list | grep -q 'jsonl_log 1.0 (api 2, выкл' || fail "4.5.0: off не отражён"
 env $S19 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
-[ ! -f "$P19/st/logs/threats.jsonl" ] || fail "4.3.1: выключенный плагин писал журнал"
+[ ! -f "$P19/st/logs/threats.jsonl" ] || fail "4.5.0: выключенный плагин писал журнал"
 
-env $S19 ./shav plugin on jsonl_log >/dev/null 2>&1 || fail "4.3.1: plugin on"
+env $S19 ./shav plugin on jsonl_log >/dev/null 2>&1 || fail "4.5.0: plugin on"
 env $S19 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
-[ -s "$P19/st/logs/threats.jsonl" ] || fail "4.3.1: jsonl_log не пишет"
-head -1 "$P19/st/logs/threats.jsonl" | python3 -m json.tool >/dev/null || fail "4.3.1: jsonl не JSON"
-grep -q '"name":"EICAR' "$P19/st/logs/threats.jsonl" || fail "4.3.1: в JSONL нет находки"
-head -1 "$P19/st/logs/threats.csv" | grep -q '^ts,file,name,severity,type,details' || fail "4.3.1: нет заголовка CSV"
-grep -q '^.*stop scanned=' "$P19/st/logs/audit.log" || fail "4.3.1: audit_trail без post_scan"
-grep -q 'high' "$P19/st/state/severity.tsv" || fail "4.3.1: severity_counter не считает"
-ls "$P19/st/reports/"scan-*.md >/dev/null 2>&1 || fail "4.3.1: report_md не создал отчёт"
-ls "$P19/st/reports/"scan-*.html >/dev/null 2>&1 || fail "4.3.1: report_html не создал отчёт"
-grep -q 'shav_threats_total' "$P19/st/metrics/shav.prom" || fail "4.3.1: prometheus_metrics"
-[ -s "$P19/st/ALERT" ] || fail "4.3.1: alert_marker"
-[ -s "$P19/st/status/shav.status" ] || fail "4.3.1: nagios_status"
+[ -s "$P19/st/logs/threats.jsonl" ] || fail "4.5.0: jsonl_log не пишет"
+head -1 "$P19/st/logs/threats.jsonl" | python3 -m json.tool >/dev/null || fail "4.5.0: jsonl не JSON"
+grep -q '"name":"EICAR' "$P19/st/logs/threats.jsonl" || fail "4.5.0: в JSONL нет находки"
+head -1 "$P19/st/logs/threats.csv" | grep -q '^ts,file,name,severity,type,details' || fail "4.5.0: нет заголовка CSV"
+grep -q '^.*stop scanned=' "$P19/st/logs/audit.log" || fail "4.5.0: audit_trail без post_scan"
+grep -q 'high' "$P19/st/state/severity.tsv" || fail "4.5.0: severity_counter не считает"
+ls "$P19/st/reports/"scan-*.md >/dev/null 2>&1 || fail "4.5.0: report_md не создал отчёт"
+ls "$P19/st/reports/"scan-*.html >/dev/null 2>&1 || fail "4.5.0: report_html не создал отчёт"
+grep -q 'shav_threats_total' "$P19/st/metrics/shav.prom" || fail "4.5.0: prometheus_metrics"
+[ -s "$P19/st/ALERT" ] || fail "4.5.0: alert_marker"
+[ -s "$P19/st/status/shav.status" ] || fail "4.5.0: nagios_status"
 
 rm -rf "$P19/st"
 env $S19 SHAV_NO_PLUGINS=1 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
-[ ! -e "$P19/st/logs/threats.jsonl" ] || fail "4.3.1: SHAV_NO_PLUGINS не выключил хуки"
+[ ! -e "$P19/st/logs/threats.jsonl" ] || fail "4.5.0: SHAV_NO_PLUGINS не выключил хуки"
 
 env $S19 SHAV_PLUGIN_TIMING=1 ./shav scan "$P19/scan" >/dev/null 2>&1 || true
 grep -q 'on_detect shav_plugin_jsonl_on_detect' "$P19/st/logs/hook_times.log" \
-  || fail "4.3.1: SHAV_PLUGIN_TIMING не пишет время хуков"
+  || fail "4.5.0: SHAV_PLUGIN_TIMING не пишет время хуков"
 
 mkdir -p "$P19/user"
 cat > "$P19/user/mytest.sh" <<'PLUGEOF'
@@ -367,12 +367,12 @@ shav_plugin_mytest_on_detect() {
 shav_on on_detect shav_plugin_mytest_on_detect
 PLUGEOF
 env $S19 SHAV_PLUGINS="$P19/user" ./shav plugin list | grep -q 'mytest 1.0 (api 2' \
-  || fail "4.3.1: пользовательский плагин не виден"
+  || fail "4.5.0: пользовательский плагин не виден"
 env $S19 SHAV_PLUGINS="$P19/user" ./shav scan "$P19/scan" >/dev/null 2>&1 || true
-grep -q 'EICAR' "$P19/st/logs/mytest.txt" || fail "4.3.1: пользовательский хук не сработал"
+grep -q 'EICAR' "$P19/st/logs/mytest.txt" || fail "4.5.0: пользовательский хук не сработал"
 echo "   62 плагина, каталог/JSON, on/off, события, отчёты, метрики, user-каталог — ок"
 
-echo "== 20. 4.3.1: расширенные плагины — детект, SARIF/JUnit, карантин"
+echo "== 20. 4.5.0: расширенные плагины — детект, SARIF/JUnit, карантин"
 P20="$T/p20"; mkdir -p "$P20/db" "$P20/scan"
 cp db/signatures.db "$P20/db/signatures.db"
 S20="SHAV_CONF=$P20/conf SHAV_DB=$P20/db SHAV_STATE=$P20/st"
@@ -383,14 +383,14 @@ cp /bin/true "$P20/scan/.hidden" 2>/dev/null || printf '\177ELF' > "$P20/scan/.h
 cp /bin/true "$P20/scan/packed.bin" 2>/dev/null || printf '\177ELF' > "$P20/scan/packed.bin"
 printf 'UPX!' >> "$P20/scan/packed.bin"
 env $S20 ./shav scan "$P20/scan" --progress > "$T/o20" 2>&1 || true
-grep -q 'Heuristic.Shebang-Anomaly' "$T/o20" || fail "4.3.1: dangerous_shebang не сработал"
-grep -q 'Heuristic.Curl-Pipe-Script' "$T/o20" || fail "4.3.1: script_obfuscation не сработал"
-grep -q 'Heuristic.Hidden-ELF' "$T/o20" || fail "4.3.1: hidden_elf не сработал"
-grep -q 'New.Binary' "$T/o20" || fail "4.3.1: new_binary_watch не сработал"
+grep -q 'Heuristic.Shebang-Anomaly' "$T/o20" || fail "4.5.0: dangerous_shebang не сработал"
+grep -q 'Heuristic.Curl-Pipe-Script' "$T/o20" || fail "4.5.0: script_obfuscation не сработал"
+grep -q 'Heuristic.Hidden-ELF' "$T/o20" || fail "4.5.0: hidden_elf не сработал"
+grep -q 'New.Binary' "$T/o20" || fail "4.5.0: new_binary_watch не сработал"
 [ "$(awk -F'\t' '$1 == "THREAT" && $3 == "Heuristic.Double-Ext"' "$T/o20" | wc -l)" -le 1 ] \
-  || fail "4.3.1: двойное расширение задублировано плагином"
+  || fail "4.5.0: двойное расширение задублировано плагином"
 env $S20 ./shav scan "$P20/scan" --progress > "$T/o20b" 2>&1 || true
-grep -q 'Recurring.Threat' "$T/o20b" || fail "4.3.1: repeat_offender не отметил повтор"
+grep -q 'Recurring.Threat' "$T/o20b" || fail "4.5.0: repeat_offender не отметил повтор"
 python3 - "$P20/st" <<'PYEOF6'
 import glob, json, sys
 import xml.etree.ElementTree as ET
@@ -406,15 +406,52 @@ assert r["findings"], r
 t = ET.parse(x[0]).getroot()
 assert int(t.get("tests")) > 0, t.get("tests")
 PYEOF6
-[ -s "$P20/st/reports/dashboard.html" ] || fail "4.3.1: html_dashboard пуст"
-[ -s "$P20/st/reports/trend.txt" ] || fail "4.3.1: trend_weekly пуст"
+[ -s "$P20/st/reports/dashboard.html" ] || fail "4.5.0: html_dashboard пуст"
+[ -s "$P20/st/reports/trend.txt" ] || fail "4.5.0: trend_weekly пуст"
 Q20="$P20/q"; mkdir -p "$Q20"
 printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$Q20/e.txt"
 env $S20 ./shav scan "$Q20" --quarantine > /dev/null 2>&1 || true
 grep -q '^ts,id,file,threat,severity' "$P20/st/quarantine/registry.csv" \
-  || fail "4.3.1: quarantine_csv без заголовка"
-grep -q 'EICAR' "$P20/st/quarantine/registry.csv" || fail "4.3.1: в реестре нет записи"
-[ -s "$P20/st/quarantine/integrity.txt" ] || fail "4.3.1: quarantine_integrity не отчитался"
+  || fail "4.5.0: quarantine_csv без заголовка"
+grep -q 'EICAR' "$P20/st/quarantine/registry.csv" || fail "4.5.0: в реестре нет записи"
+[ -s "$P20/st/quarantine/integrity.txt" ] || fail "4.5.0: quarantine_integrity не отчитался"
 echo "   shebang, curl|sh, скрытый ELF, новый бинарь, SARIF/JUnit/JSON, карантин — ок"
+
+echo "== 21. 4.5.0: plugin new, фильтры каталога, TUI-плагины"
+P21="$T/p21"; mkdir -p "$P21/db" "$P21/user"
+cp db/signatures.db "$P21/db/signatures.db"
+S21="SHAV_CONF=$P21/conf SHAV_DB=$P21/db SHAV_STATE=$P21/st SHAV_PLUGINS=$P21/user"
+env $S21 ./shav plugin new my_hook > "$T/new21" 2>&1 || fail "4.5.0: plugin new"
+[ -f "$P21/user/my_hook.sh" ] || fail "4.5.0: файл заготовки не создан"
+grep -q '^# shav-plugin: name=my_hook' "$P21/user/my_hook.sh" || fail "4.5.0: нет метаданных"
+grep -q 'shav_on on_detect' "$P21/user/my_hook.sh" || fail "4.5.0: нет подписки на событие"
+if env $S21 ./shav plugin new my_hook >/dev/null 2>&1; then
+  fail "4.5.0: plugin new перезаписал существующий плагин"
+fi
+env $S21 ./shav plugin list --user > "$T/u21" 2>&1 || fail "4.5.0: list --user"
+grep -q 'my_hook' "$T/u21" || fail "4.5.0: пользовательский плагин не виден"
+env $S21 ./shav plugin list --tags log --json > "$T/t21" 2>&1 || fail "4.5.0: list --tags --json"
+python3 - "$T/t21" <<'PYEOF7'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["total"] >= 3, d["total"]
+assert all("log" in p["tags"].split(",") for p in d["plugins"]), d["plugins"][:2]
+PYEOF7
+env $S21 ./shav plugin list --tags nosuchtag > "$T/z21" 2>&1 || true
+grep -q 'Плагины shav (API 2): 0' "$T/z21" || fail "4.5.0: пустой фильтр не дал 0"
+python3 - "$PWD" <<'PYEOF8'
+import importlib.util as u, os, sys
+os.chdir(sys.argv[1])
+spec = u.spec_from_file_location("tshav", "tui/shav_tui.py")
+m = u.module_from_spec(spec)
+spec.loader.exec_module(m)
+rows = m._plugins_rows()
+assert len(rows) >= 62, len(rows)
+need = {"file", "state", "src", "size", "path"}
+assert all(need <= set(r) for r in rows), rows[0]
+assert any(a["id"] == "p-toggle" for a in m.ACTIONS)
+assert len(m.ACTIONS) == 360, len(m.ACTIONS)
+PYEOF8
+echo "   plugin new, фильтры, JSON, TUI-плагины (360 действий) — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

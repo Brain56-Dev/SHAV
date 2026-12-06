@@ -1,4 +1,4 @@
-// core-cpp/core.cpp — shav 4.3.1: ядро БАЗЫ сигнатур (C++17, только stdlib).
+// core-cpp/core.cpp — shav 4.5.0: ядро БАЗЫ сигнатур (C++17, только stdlib).
 // Роль: проверка, статистика, дельты, дедуп базы. Сканом занимается ядро Rust (bin/shav-scan).
 // Команды:
 //   version
@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
     }
   };
 
-  if (cmd=="version") { std::printf("shav-db 4.3.1\n"); return 0; }
+  if (cmd=="version") { std::printf("shav-db 4.5.0\n"); return 0; }
   if (cmd=="selftest") return selftest();
 
   if (cmd=="verify") {
