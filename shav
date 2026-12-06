@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.5.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.6.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.5.1"
+VERSION="4.6.0"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -48,19 +48,15 @@ mkdir -p -- "$(dirname -- "$SHAV_CONF")" "$SHAV_DB" "$SHAV_STATE/quarantine" "$S
 if [ ! -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
   cp -n -- "$APP/conf/shav.conf" "$SHAV_CONF" 2>/dev/null || :
 fi
-# --- доводим пользовательский конфиг: новые ключи из комплекта дописываем
+# --- доводим пользовательский конфиг: недостающие ключи из комплекта дописываем
 if [ -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
-  _have=$(grep -cE '^[a-z][a-z0-9_]*=' -- "$SHAV_CONF" 2>/dev/null || :)
-  _want=$(grep -cE '^[a-z][a-z0-9_]*=' -- "$APP/conf/shav.conf" 2>/dev/null || :)
-  if [ "${_want:-0}" -gt "${_have:-0}" ] 2>/dev/null; then
-    grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$APP/conf/shav.conf" 2>/dev/null |
-    while IFS= read -r _nk; do
-      _k=${_nk%%=*}
-      [ -n "$_k" ] || continue
-      if grep -qE "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then continue; fi
-      printf '%s\n' "$_nk" >> "$SHAV_CONF" 2>/dev/null || :
-    done
-  fi
+  grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$APP/conf/shav.conf" 2>/dev/null |
+  while IFS= read -r _nk; do
+    _k=${_nk%%=*}
+    [ -n "$_k" ] || continue
+    if grep -qE "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then continue; fi
+    printf '%s\n' "$_nk" >> "$SHAV_CONF" 2>/dev/null || :
+  done
 fi
 if [ ! -f "$DBFILE" ]; then
   for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do

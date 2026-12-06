@@ -1,4 +1,4 @@
-# Структура проекта shav (4.5.1)
+# Структура проекта shav (4.6.0)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
@@ -27,9 +27,9 @@ shav/
 ├── win/                 CLI для Windows: shav.py, shav.cmd, README
 ├── plugins/              плагины API 2: 62 штуки, shav_on + shav_detect
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
-├── assets/               иконка shav.svg для меню и рабочего стола
+├── assets/               логотип: shav-logo.svg (волк), brand/ — варианты и PNG
 ├── logs/                 журналы запусков ДДММГГГГ-runN.log (создаётся при работе)
-├── tests/ tools/         тест-сьют (22 секции + GUI), mkrelease.sh
+├── tests/ tools/         тест-сьют (23 секции + GUI), mkrelease.sh
 ├── .github/workflows/    CI: тесты → публикация релиза
 └── docs/                 STRUCTURE.md, DEVELOPERS.md, PLUGINS.md
 ```
@@ -59,15 +59,18 @@ regex не ломал поля.
 
 ## Интерфейсы
 
-- **TUI** `tui/shav_tui.py` — 19 экранов, реестр 361 действия, 8 тем, палитра
-  `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Запуск `shav-tui` / `shav tui`.
+- **TUI** `tui/shav_tui.py` — 19 экранов, реестр 362 действия, 8 тем, палитра
+  `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Боковая панель с логотипом,
+  `F2` — только значки или значки с названиями (`tui_rail`). Запуск
+  `shav-tui` / `shav tui`.
 - **GUI** `gui/shav_gui.py` — GTK3 + PyGObject, 8 экранов: Сводка, Скан,
   Угрозы, Карантин, База, Журнал, Настройки, О программе. Светлая тема, карточки,
   таблицы с поиском, подтверждения опасных действий. Бэкенд — только CLI
   `shav`, своей логики скана/карантина нет. Запуск `shav-gui` / `shav gui`;
   зависимости: `python-gobject`, `gtk3` (Debian: `python3-gi`,
-  `gir1.2-gtk-3.0`). Скриншот-режим: `--smoke --shots DIR` под Xvfb с
-  `GDK_BACKEND=x11`.
+  `gir1.2-gtk-3.0`). Боковая панель с логотипом сворачивается (`Ctrl+B`):
+  «иконки и названия» ↔ «только иконки» (`gui_sidebar`). Скриншот-режим:
+  `--smoke --shots DIR` под Xvfb с `GDK_BACKEND=x11`.
 
 ## Потоки данных
 

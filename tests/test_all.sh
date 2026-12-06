@@ -451,9 +451,10 @@ need = {"file", "state", "src", "size", "path"}
 assert all(need <= set(r) for r in rows), rows[0]
 assert any(a["id"] == "p-toggle" for a in m.ACTIONS)
 assert any(a["id"] == "sc-browse" for a in m.ACTIONS), "нет действия «Обзор» в TUI"
-assert len(m.ACTIONS) == 361, len(m.ACTIONS)
+assert len(m.ACTIONS) == 362, len(m.ACTIONS)
+assert any(a["id"] == "v-rail" for a in m.ACTIONS), "нет действия «панель» в TUI"
 PYEOF8
-echo "   plugin new, фильтры, JSON, TUI-плагины (361 действие, с «Обзором») — ок"
+echo "   plugin new, фильтры, JSON, TUI-плагины (362 действия, «Обзор» и панель) — ок"
 
 echo "== 22. 4.5.1: журналы запусков (logs/ДДММГГГГ-runN.log)"
 P22="$T/p22"; mkdir -p "$P22/db"
@@ -487,5 +488,43 @@ env $S22 ./shav stats >/dev/null 2>&1 || fail "4.5.1: stats с log_keep=1"
 LEFT=$(ls -1 "$P22/logs"/*-run*.log 2>/dev/null | wc -l | tr -d ' ')
 [ "$LEFT" -le 1 ] || fail "4.5.1: log_keep не чистит (осталось $LEFT)"
 echo "   журналы запусков, шапка/команда/код, logs path|list|tail|line, log_keep — ок"
+
+
+echo "== 23. 4.6.0: брендинг, логотип и боковая панель"
+[ -f assets/shav-logo.svg ] || fail "4.6.0: нет assets/shav-logo.svg"
+head -c 200 assets/shav-logo.svg | grep -q '<svg' || fail "4.6.0: логотип не SVG"
+grep -q 'assets/shav-logo.svg' install.sh || fail "4.6.0: install.sh не ставит логотип"
+grep -q 'gui_sidebar' gui/shav_gui.py || fail "4.6.0: GUI не помнит режим панели"
+grep -q 'def _apply_sidebar' gui/shav_gui.py || fail "4.6.0: нет режима панели в GUI"
+grep -q 'def logo_pixbuf' gui/shav_gui.py || fail "4.6.0: нет логотипа в GUI"
+python3 - "$PWD" <<'PYEOF23'
+import sys, types
+root = sys.argv[1]
+if root not in sys.path: sys.path.insert(0, root)
+import importlib.util as u
+try:
+    import curses
+    curses.initscr  # noqa
+except Exception:
+    pass
+spec = u.spec_from_file_location("tshav23", "tui/shav_tui.py")
+m = u.module_from_spec(spec)
+spec.loader.exec_module(m)
+assert len(m.RAIL_LOGO) >= 8, "логотип для панели слишком короткий"
+assert len(m.RAIL_ICONS) == len(m.SCREENS), (len(m.RAIL_ICONS), len(m.SCREENS))
+assert set(m.RAIL_ICONS) == set(m.SCREENS), "иконки не для всех экранов"
+assert any(a["id"] == "v-rail" for a in m.ACTIONS), "нет действия панели"
+class Fake:
+    headless = False
+    rail_mode = "full"
+    def gl(self): return m.GL_U
+app = Fake()
+assert m.App.rail_width(app) == 24
+app.rail_mode = "compact"
+assert m.App.rail_width(app) == 4
+app.headless = True
+assert m.App.rail_width(app) == 0
+PYEOF23
+echo "   логотип SVG, install.sh, режимы панели GUI/TUI, иконки всех экранов — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

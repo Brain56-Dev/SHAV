@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re, thread
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "4.5.1"
+VERSION = "4.6.0"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"
@@ -345,6 +345,35 @@ GL_A = dict(tl="+", tr="+", bl="+", br="+", h="-", v="|", L="+", R="+",
 
 ROLE_OF_SEV = {"critical": "err", "high": "err", "medium": "warn", "low": "dim"}
 
+# Бренд: пиксельная морда волка (24×24 → 12×12 полублоками) для боковой панели.
+# В узком режиме — только этот знак; в широком — знак и названия экранов.
+RAIL_LOGO = (
+    "   ▓    ▓   ",
+    "  ███  ███  ",
+    " ▓████████▓ ",
+    "  ▓██████▓  ",
+    " ██████████ ",
+    " █oo████oo█ ",
+    "▓██████████▓",
+    "▓██████████▓",
+    " ██████████ ",
+    "  ▓██████▓  ",
+    "   ▓████▓   ",
+    "    ▓██▓    ",
+)
+RAIL_MARK = ("▄█▄", "▀█▀")
+
+RAIL_ICONS = {
+    "dashboard": ("▦", "#"), "scan": ("⌕", "s"), "threats": ("▲", "!"),
+    "quar": ("▣", "q"), "db": ("▤", "d"), "update": ("↻", "u"),
+    "net": ("≡", "n"), "sched": ("◷", "t"), "config": ("⚙", "c"),
+    "logs": ("☰", "l"), "doctor": ("✚", "+"), "forge": ("⚒", "f"),
+    "plugins": ("⧉", "p"), "themes": ("◐", "m"), "keys": ("⌘", "k"),
+    "engine": ("◍", "e"), "notify": ("◔", "b"), "help": ("?", "?"),
+    "about": ("ⓘ", "i"),
+}
+
+
 # === ЧАСТЬ 2: App, отрисовка, модалки, таблицы ==============================
 # Здесь живёт вся curses-механика. Экраны и действия — в частях 3–4.
 KEY_ESC = 27; KEY_ENT = 10; KEY_BS = (127, 8, curses.KEY_BACKSPACE); KEY_TAB = 9
@@ -459,6 +488,12 @@ class App:
         self.bell = True
         self.screen_id = "dashboard"
         self.theme = None
+        self.rail_mode = (conf_get("tui_rail", "") or "").strip()
+        if self.rail_mode not in ("full", "compact"):
+            # по умолчанию: широкий терминал — с названиями, узкий — только иконки
+            self.rail_mode = "full" if self.w >= 100 else "compact"
+        self._view_win = None
+        self._view_dims = (0, 0, 0)
         self.toast_msg = ""; self.toast_role = "ok"; self.toast_until = 0.0
         self.overlay = None            # активная модалка: dict(fn=...) рисуется поверх
         self.tables = {}
@@ -544,7 +579,7 @@ class App:
     def footer(self):
         g = self.gl(); h, w = self.size()
         hints = [(k, v) for k, v in SCREENS.get(self.screen_id, {}).get("hints", [])]
-        hints = hints + [("^K", "палитра"), ("?", "справка"), ("^Q", "выход")]
+        hints = hints + [("^K", "палитра"), ("?", "справка"), ("F2", "панель"), ("^Q", "выход")]
         txt = "  ".join("%s:%s" % (k, v) for k, v in hints)
         add = self.scr.addstr
         for y in (h - 2, h - 1):
@@ -601,18 +636,122 @@ class App:
             except curses.error:
                 pass
 
+    # ------------------------------------------------------- боковая панель --
+    def rail_width(self):
+        """4 — только иконки, 24 — иконки и названия, 0 — выключена."""
+        if self.headless:
+            return 0
+        return 4 if self.rail_mode == "compact" else 24
+
+    def _rail_view(self, dw):
+        """Подокно для экранов со сдвигом вправо на ширину панели."""
+        h, w = self.scr.getmaxyx()
+        key = (h, w, dw)
+        if self._view_win is None or self._view_dims != key:
+            try:
+                if self._view_win is not None:
+                    del self._view_win
+            except Exception:
+                pass
+            self._view_win = curses.newwin(h, max(1, w - dw), 0, dw)
+            self._view_win.keypad(True)
+            self._view_dims = key
+        return self._view_win
+
+    def _draw_rail(self, dw):
+        g = self.gl(); add = self.scr.addstr
+        h, w = self.scr.getmaxyx()
+        compact = self.rail_mode == "compact"
+        for y in range(h):
+            try:
+                add(y, 0, " " * max(0, dw - 1))
+                if y:
+                    add(y - 1, dw - 1, g["v"], self.c("dim"))
+            except curses.error:
+                pass
+        y = 0
+        if compact:
+            for line in RAIL_MARK:
+                if y >= h: break
+                try: add(y, 0, line[:dw - 1].center(dw - 1), self.c("accent"))
+                except curses.error: pass
+                y += 1
+        elif h >= 32:
+            left = max(0, (dw - 1 - len(RAIL_LOGO[0])) // 2)
+            for line in RAIL_LOGO:
+                if y >= h: break
+                try: add(y, left, line, self.c("accent"))
+                except curses.error: pass
+                y += 1
+        else:
+            # низкий терминал: знак вместо полного логотипа, чтобы влезли экраны
+            for line in RAIL_MARK:
+                if y >= h: break
+                try: add(y, 0, line[:dw - 1].center(dw - 1), self.c("accent"))
+                except curses.error: pass
+                y += 1
+        y += 1
+        ids = [sid for sid in SCREENS]
+        cur = ids.index(self.screen_id) if self.screen_id in ids else 0
+        avail = max(1, h - y - 2)
+        first = 0
+        if len(ids) > avail:
+            first = max(0, min(cur - avail + 1, len(ids) - avail))
+        if first > 0:
+            try: add(y - 1, 0, " ⋯".ljust(dw - 1), self.c("dim"))
+            except curses.error: pass
+        for i, sid in enumerate(ids[first:first + avail]):
+            row = y + i
+            icon = RAIL_ICONS.get(sid, ("•", "*"))[0 if not self.ascii else 1]
+            sel = (sid == self.screen_id)
+            role = "accent" if sel else "dim"
+            if compact:
+                text = icon
+                try: add(row, 0, text.center(dw - 1), self.c(role, rev=sel))
+                except curses.error: pass
+            else:
+                title = SCREENS[sid]["title"][:dw - 5]
+                text = " %s %s" % (icon, title)
+                try: add(row, 0, text.ljust(dw - 2), self.c(role, rev=sel))
+                except curses.error: pass
+        if first + avail < len(ids):
+            try: add(min(h - 1, y + avail), 0, " ⋯".ljust(dw - 1), self.c("dim"))
+            except curses.error: pass
+
     def frame(self):
-        """Полный кадр: экран + каркас + оверлей."""
+        """Полный кадр: боковая панель, экран, каркас, оверлей."""
         self.scr.erase()
         spawn_update_check(self)
-        self.header()
-        try: SCREENS.get(self.screen_id, {}).get("draw", lambda a: None)(self)
-        except Exception as e:  # экран не должен ронять программу
-            h, w = self.size()
-            self.scr.addstr(h // 2, 2, "ошибка экрана: %s" % e, self.c("err"))
-        self.footer()
-        if self.overlay: self.overlay["fn"]()
-        self.scr.noutrefresh(); curses.doupdate()
+        dw = self.rail_width()
+        if not dw:
+            self._view_win = None
+            self.header()
+            try: SCREENS.get(self.screen_id, {}).get("draw", lambda a: None)(self)
+            except Exception as e:  # экран не должен ронять программу
+                h, w = self.size()
+                self.scr.addstr(h // 2, 2, "ошибка экрана: %s" % e, self.c("err"))
+            self.footer()
+            if self.overlay: self.overlay["fn"]()
+            self.scr.noutrefresh(); curses.doupdate()
+            return
+        self._draw_rail(dw)
+        view = self._rail_view(dw)
+        view.erase()
+        real = self.scr
+        self.scr = view
+        try:
+            self.header()
+            try: SCREENS.get(self.screen_id, {}).get("draw", lambda a: None)(self)
+            except Exception as e:
+                h, w = self.size()
+                self.scr.addstr(h // 2, 2, "ошибка экрана: %s" % e, self.c("err"))
+            self.footer()
+            if self.overlay: self.overlay["fn"]()
+        finally:
+            self.scr = real
+        view.noutrefresh()
+        self.scr.noutrefresh()
+        curses.doupdate()
 
     # ---------------------------------------------------------- модалки -----
     def _box(self, y, x, hh, ww, title="", role="dim"):
@@ -859,6 +998,15 @@ def _fmt_export_ok(path): return "сохранено: %s" % path
 # ------------------------------------------------------------ глобальные ----
 def h_quit(app): app.quit = True
 def h_refresh(app): app.tables.clear(); app.toast("данные перечитаны")
+
+def h_rail_toggle(app):
+    """Боковая панель: иконки и названия ↔ только иконки (F2)."""
+    app.rail_mode = "compact" if app.rail_mode != "compact" else "full"
+    if not app.headless:
+        conf_set("tui_rail", app.rail_mode)
+    app._view_win = None
+    app.toast("панель: %s" % ("только иконки" if app.rail_mode == "compact"
+                              else "иконки и названия"))
 
 def h_go(app, screen):
     if screen in SCREENS: app.screen_id = screen
@@ -1983,6 +2131,8 @@ GO = [("dashboard", "Сводка"), ("scan", "Скан"), ("threats", "Угро
 for _i, (_sid, _t2) in enumerate(GO):
     A("go-" + _sid, "глобально", "Перейти: " + _t2, "h_go", {"screen": _sid},
       key=str(_i + 1) if _i < 8 else None)
+A("v-rail", "глобально", "Боковая панель: иконки и названия / только иконки",
+  "h_rail_toggle")
 
 # --- сеть и открытые источники (4.2.0) --------------------------------------
 # Внимание: fetch/build/update меняют базу или ходят в сеть — safe=False,
@@ -2392,6 +2542,7 @@ def run(app):
         if k == G_THEME: h_theme_next(app, 1); continue
         if k == G_PALETTE: h_palette(app); continue
         if k == G_MOUSE: h_mouse_toggle(app); continue
+        if k == curses.KEY_F2: h_rail_toggle(app); continue
         if k == G_ASCII: h_ascii_toggle(app); continue
         if k == G_BELL: h_bell_toggle(app); continue
         if k == ord("?"): h_help(app); continue

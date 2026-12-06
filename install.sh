@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh 4.5.1 — интеграция shav в систему (Arch и любой Linux с systemd-user).
+# install.sh 4.6.0 — интеграция shav в систему (Arch и любой Linux с systemd-user).
 # По умолчанию — пользовательская установка в ~/.local, root не нужен.
 #
 #   ./install.sh                 пользовательская (~/.local)
@@ -102,7 +102,10 @@ else
   DDIR=$XDG_DATA/applications; IDIR=$XDG_DATA/icons/hicolor/scalable/apps
 fi
 install -d "$IDIR" "$DDIR"
-if [ -f assets/shav.svg ]; then
+if [ -f assets/shav-logo.svg ]; then
+  install -m644 assets/shav-logo.svg "$IDIR/shav.svg"
+  install -m644 assets/shav-logo.svg "$APP/shav.svg"
+elif [ -f assets/shav.svg ]; then
   install -m644 assets/shav.svg "$IDIR/shav.svg"
   install -m644 assets/shav.svg "$APP/shav.svg"
 fi
