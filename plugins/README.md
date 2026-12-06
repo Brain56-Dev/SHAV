@@ -36,8 +36,10 @@ shav_on on_detect shav_plugin_my_on_detect
 ## Управление
 
 ```sh
+shav plugin new my_hook     # заготовка в пользовательском каталоге
 shav plugin list            # список, состояние и версии
 shav plugin list --json     # машинный формат
+shav plugin list --tags log # фильтр по тегу, --enabled/--disabled, --user/--system
 shav plugin info jsonl_log  # метаданные, файл, события
 shav plugin off scanlog     # выключить (до `shav plugin on scanlog`)
 shav plugin doctor          # проверка каталогов, API, дублей, прав

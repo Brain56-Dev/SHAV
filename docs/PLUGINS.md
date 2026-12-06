@@ -172,13 +172,21 @@ shav_on scan_file shav_plugin_elf_tmp_check
 ## 7. Управление
 
 ```sh
+shav plugin new <id>           # заготовка в пользовательском каталоге
 shav plugin list [--json]      # таблица или JSON
+shav plugin list --tags log    # фильтр по тегу (можно с --json)
+shav plugin list --enabled     # только включённые (--disabled — выключенные)
+shav plugin list --user        # только пользовательские (--system — системные)
 shav plugin info <id>          # метаданные, файл, события, размер
 shav plugin off <id>           # выключить (файл остаётся)
 shav plugin on <id>            # включить
 shav plugin doctor             # каталоги, API, дубли, права на state
 shav plugin path               # системный и пользовательский каталоги
 ```
+
+`shav plugin new` создаёт файл `<id>.sh` в `${SHAV_PLUGINS}` с шапкой,
+функцией `on_detect` и подпиской — дальше остаётся наполнить логику.
+Существующий плагин команда не перезаписывает.
 
 Состояние «выключен» хранится в `$SHAV_STATE/plugins/disabled` — по одному
 идентификатору на строку; его можно править руками. `SHAV_NO_PLUGINS=1`

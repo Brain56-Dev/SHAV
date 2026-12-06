@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tui/shav_tui.py — shav TUI 4.3.1: современный curses-интерфейс, только stdlib.
+# tui/shav_tui.py — shav TUI 4.5.0: современный curses-интерфейс, только stdlib.
 #
 # АРХИТЕКТУРА (для будущих разработчиков):
 #   Часть 1 (этот файл): пути, конфиг-хелперы, темы, глифы, утилиты.
@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re, thread
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "4.3.1"
+VERSION = "4.5.0"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"
@@ -1455,10 +1455,35 @@ def h_k_export(app):
         for a in ACTIONS: f.write("%-6s %-10s %-42s %s\n" % (a.get("key") or "-", a["screen"], a["label"], a["id"]))
     app.m_info("Реестр действий", ["%d действий → %s" % (len(ACTIONS), p)])
 
+def _plugin_dirs():
+    user = os.environ.get("SHAV_PLUGINS") or os.path.join(
+        os.path.expanduser("~"), ".local", "share", "shav", "plugins")
+    return [("система", os.path.join(APP_DIR, "plugins")), ("пользователь", user)]
+
+def _plugins_disabled():
+    p = os.path.join(STATE, "plugins", "disabled")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return {ln.strip() for ln in f if ln.strip()}
+    except OSError:
+        return set()
+
 def _plugins_rows():
-    out = []
-    for p in sorted(glob.glob(os.path.join(APP_DIR, "plugins", "*.sh"))):
-        out.append({"file": os.path.basename(p), "size": human(os.path.getsize(p)), "path": p})
+    dis = _plugins_disabled()
+    out, seen = [], set()
+    for src, d in _plugin_dirs():
+        for p in sorted(glob.glob(os.path.join(d, "*.sh"))):
+            pid = os.path.basename(p)[:-3]
+            if pid in seen:
+                continue
+            seen.add(pid)
+            out.append({
+                "file": pid,
+                "state": "выкл" if pid in dis else "вкл",
+                "src": src,
+                "size": human(os.path.getsize(p)),
+                "path": p,
+            })
     return out
 
 def h_p_reload(app): app.tables.pop("plugins", None); app.toast("плагины перечитаны")
@@ -1467,7 +1492,20 @@ def h_p_view(app):
     except _Empty as e: app.toast(str(e), "warn"); return
     try: app.m_pager(r["file"], open(r["path"], encoding="utf-8", errors="replace").read())
     except OSError as e: app.toast(str(e), "err")
-def h_p_dir(app): h_path_show(app, "Каталог плагинов", os.path.join(APP_DIR, "plugins"))
+def h_p_toggle(app):
+    try: r = _need(app.t("plugins"))
+    except _Empty as e: app.toast(str(e), "warn"); return
+    pid = r["file"]
+    cmd = "on" if r.get("state") == "выкл" else "off"
+    rc, out = cli(["plugin", cmd, pid], timeout=30)
+    app.tables.pop("plugins", None)
+    if rc == 0:
+        app.toast(("включён: " if cmd == "on" else "выключен: ") + pid)
+    else:
+        app.toast((out or "ошибка").strip()[:80], "err")
+def h_p_dir(app):
+    app.m_info("Каталоги плагинов", ["система: %s" % _plugin_dirs()[0][1],
+                                   "пользователь: %s" % _plugin_dirs()[1][1]])
 
 def h_f_mods_off(app): app.forge["sel"] = []; app.toast("все модули выключены")
 def h_f_mods_default(app):
@@ -1531,7 +1569,8 @@ BUILDERS = {
     "db":      lambda: Table("db", [("typ", "Тип", 4), ("val", "Значение", 42), ("sev", "Sev", 8), ("name", "Имя", 24)]),
     "logs":    lambda: Table("logs", [("ts", "Время", 19), ("scanned", "Провер.", 8), ("threats", "Угрозы", 6), ("seconds", "Сек", 6), ("core", "Ядро", 4), ("paths", "Пути", 30)]),
     "conf":    lambda: Table("conf", [("k", "Ключ", 22), ("v", "Значение", 46)]),
-    "plugins": lambda: Table("plugins", [("file", "Плагин", 30), ("size", "Размер", 8)]),
+    "plugins": lambda: Table("plugins", [("file", "Плагин", 26), ("state", "Статус", 6),
+                                         ("src", "Где", 13), ("size", "Размер", 8)]),
     "themes":  lambda: Table("themes", [("mark", "", 2), ("name", "Тема", 12)]),
     "keys":    lambda: Table("keys", [("screen", "Экран", 10), ("key", "Клавиша", 6), ("label", "Действие", 52)]),
     "forge":   lambda: Table("forge", [("on", "", 2), ("mod", "Модуль", 16), ("desc", "Описание", 44)]),
@@ -2168,8 +2207,9 @@ A("f-tpl-pick", "forge", "Шаблон: выбор", "h_f_tpl_pick", {}, key="y"
 
 # --- плагины / темы / ключи / движок / уведомления -------------------------------
 A("p-reload", "plugins", "Перечитать плагины", "h_p_reload", {}, key="r")
+A("p-toggle", "plugins", "Включить или выключить плагин", "h_p_toggle", {}, key="t")
 A("p-view", "plugins", "Просмотр плагина", "h_p_view", {}, key=None)
-A("p-dir", "plugins", "Каталог плагинов", "h_p_dir", {}, key="o")
+A("p-dir", "plugins", "Каталоги плагинов", "h_p_dir", {}, key="o")
 A("k-export", "keys", "Реестр в файл", "h_k_export", {}, key="e")
 A("k-search", "keys", "Поиск по реестру", "h_t_search", {}, key="/", input=True)  # переиспользуем: поиск по таблице keys через /
 A("e-set-py", "engine", "Ядро: py", "h_e_set", {"eng": "py"})
@@ -2230,7 +2270,7 @@ SCREENS = {
               "hints": [("Space", "модуль"), ("l", "язык"), ("g", "сгенерировать"), ("d", "по умолч.")],
               "primary": "f-gen"},
     "plugins": {"title": "Плагины", "draw": s_plugins, "table": "plugins",
-                "hints": [("Enter", "просмотр"), ("o", "каталог")], "primary": "p-view"},
+                "hints": [("Enter", "просмотр"), ("t", "вкл/выкл"), ("o", "каталог")], "primary": "p-view"},
     "themes": {"title": "Темы", "draw": s_themes, "table": "themes",
                "hints": [("Enter", "применить"), ("n/p", "след/пред"), ("m", "случайная")],
                "primary": "th-apply"},

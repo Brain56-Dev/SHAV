@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/release_notes.sh — текст GitHub-релиза shav: инструкция по запуску
 # и раздел «Что нового» из CHANGELOG. Зовётся из .github/workflows/release.yml.
-#   sh tools/release_notes.sh 4.3.1 .release-notes.md
+#   sh tools/release_notes.sh 4.5.0 .release-notes.md
 set -eu
 V=${1:?нужна версия}
 OUT=${2:?нужен путь к файлу}
