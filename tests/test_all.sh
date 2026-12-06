@@ -450,8 +450,42 @@ assert len(rows) >= 62, len(rows)
 need = {"file", "state", "src", "size", "path"}
 assert all(need <= set(r) for r in rows), rows[0]
 assert any(a["id"] == "p-toggle" for a in m.ACTIONS)
-assert len(m.ACTIONS) == 360, len(m.ACTIONS)
+assert any(a["id"] == "sc-browse" for a in m.ACTIONS), "нет действия «Обзор» в TUI"
+assert len(m.ACTIONS) == 361, len(m.ACTIONS)
 PYEOF8
-echo "   plugin new, фильтры, JSON, TUI-плагины (360 действий) — ок"
+echo "   plugin new, фильтры, JSON, TUI-плагины (361 действие, с «Обзором») — ок"
+
+echo "== 22. 4.5.1: журналы запусков (logs/ДДММГГГГ-runN.log)"
+P22="$T/p22"; mkdir -p "$P22/db"
+cp db/signatures.db "$P22/db/signatures.db"
+S22="SHAV_CONF=$P22/conf SHAV_DB=$P22/db SHAV_STATE=$P22/st SHAV_LOGDIR=$P22/logs"
+env $S22 ./shav version >/dev/null 2>&1 || fail "4.5.1: version с журналом"
+env $S22 ./shav stats >/dev/null 2>&1 || fail "4.5.1: stats с журналом"
+[ -d "$P22/logs" ] || fail "4.5.1: каталог журналов не создан"
+FIRST=$(ls -1 "$P22/logs"/*-run1.log 2>/dev/null | head -1)
+[ -n "$FIRST" ] || fail "4.5.1: нет файла ДДММГГГГ-run1.log"
+case ${FIRST##*/} in
+  [0-3][0-9][0-1][0-9]20[0-9][0-9]-run1.log) ;;
+  *) fail "4.5.1: имя журнала не ДДММГГГГ-runN.log: ${FIRST##*/}" ;;
+esac
+grep -q '^# shav' "$FIRST" || fail "4.5.1: нет шапки журнала"
+grep -q ' cmd ' "$FIRST" || fail "4.5.1: нет строки команды"
+grep -q ' exit ' "$FIRST" || fail "4.5.1: нет кода выхода"
+env $S22 ./shav logs path > "$T/lpath22" 2>&1 || fail "4.5.1: logs path"
+grep -q "$P22/logs" "$T/lpath22" || fail "4.5.1: logs path не тот каталог"
+env $S22 ./shav logs list > "$T/llist22" 2>&1 || fail "4.5.1: logs list"
+grep -q 'run2.log' "$T/llist22" || fail "4.5.1: list не показал run2"
+env $S22 ./shav logs line test "строка из GUI" || fail "4.5.1: logs line"
+env $S22 ./shav logs tail 50 > "$T/ltail22" 2>&1 || fail "4.5.1: logs tail"
+grep -q 'строка из GUI' "$T/ltail22" || fail "4.5.1: logs line не попал в журнал"
+printf 'log_enabled=0\n' > "$P22/conf"
+env $S22 ./shav stats >/dev/null 2>&1 || fail "4.5.1: stats с выключенным журналом"
+COUNT=$(ls -1 "$P22/logs"/*-run*.log 2>/dev/null | wc -l | tr -d ' ')
+[ "$COUNT" = 2 ] || fail "4.5.1: log_enabled=0 не выключил журнал (файлов $COUNT)"
+printf 'log_enabled=1\nlog_keep=1\n' > "$P22/conf"
+env $S22 ./shav stats >/dev/null 2>&1 || fail "4.5.1: stats с log_keep=1"
+LEFT=$(ls -1 "$P22/logs"/*-run*.log 2>/dev/null | wc -l | tr -d ' ')
+[ "$LEFT" -le 1 ] || fail "4.5.1: log_keep не чистит (осталось $LEFT)"
+echo "   журналы запусков, шапка/команда/код, logs path|list|tail|line, log_keep — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

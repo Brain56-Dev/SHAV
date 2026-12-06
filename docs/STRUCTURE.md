@@ -1,4 +1,4 @@
-# Структура проекта shav (4.5.0)
+# Структура проекта shav (4.5.1)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
@@ -27,7 +27,9 @@ shav/
 ├── win/                 CLI для Windows: shav.py, shav.cmd, README
 ├── plugins/              плагины API 2: 62 штуки, shav_on + shav_detect
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
-├── tests/ tools/         тест-сьют (19 секций + GUI), mkrelease.sh
+├── assets/               иконка shav.svg для меню и рабочего стола
+├── logs/                 журналы запусков ДДММГГГГ-runN.log (создаётся при работе)
+├── tests/ tools/         тест-сьют (22 секции + GUI), mkrelease.sh
 ├── .github/workflows/    CI: тесты → публикация релиза
 └── docs/                 STRUCTURE.md, DEVELOPERS.md, PLUGINS.md
 ```
@@ -57,7 +59,7 @@ regex не ломал поля.
 
 ## Интерфейсы
 
-- **TUI** `tui/shav_tui.py` — 19 экранов, реестр 359 действий, 8 тем, палитра
+- **TUI** `tui/shav_tui.py` — 19 экранов, реестр 361 действия, 8 тем, палитра
   `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Запуск `shav-tui` / `shav tui`.
 - **GUI** `gui/shav_gui.py` — GTK3 + PyGObject, 8 экранов: Сводка, Скан,
   Угрозы, Карантин, База, Журнал, Настройки, О программе. Светлая тема, карточки,

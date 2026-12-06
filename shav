@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.5.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.5.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.5.0"
+VERSION="4.5.1"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -47,6 +47,20 @@ DBFILE="$SHAV_DB/signatures.db"
 mkdir -p -- "$(dirname -- "$SHAV_CONF")" "$SHAV_DB" "$SHAV_STATE/quarantine" "$SHAV_STATE/logs" 2>/dev/null || :
 if [ ! -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
   cp -n -- "$APP/conf/shav.conf" "$SHAV_CONF" 2>/dev/null || :
+fi
+# --- доводим пользовательский конфиг: новые ключи из комплекта дописываем
+if [ -f "$SHAV_CONF" ] && [ -r "$APP/conf/shav.conf" ]; then
+  _have=$(grep -cE '^[a-z][a-z0-9_]*=' -- "$SHAV_CONF" 2>/dev/null || :)
+  _want=$(grep -cE '^[a-z][a-z0-9_]*=' -- "$APP/conf/shav.conf" 2>/dev/null || :)
+  if [ "${_want:-0}" -gt "${_have:-0}" ] 2>/dev/null; then
+    grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$APP/conf/shav.conf" 2>/dev/null |
+    while IFS= read -r _nk; do
+      _k=${_nk%%=*}
+      [ -n "$_k" ] || continue
+      if grep -qE "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then continue; fi
+      printf '%s\n' "$_nk" >> "$SHAV_CONF" 2>/dev/null || :
+    done
+  fi
 fi
 if [ ! -f "$DBFILE" ]; then
   for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do
@@ -171,7 +185,64 @@ shav_load_plugins() {
 mkdir -p -- "$PLUG_STATE" 2>/dev/null || :
 shav_load_plugins
 
-die() { echo "shav: $*" >&2; exit 2; }
+# --- журнал запусков: <logs>/DDMMYYYY-runN.log (issue #10) ---
+# Каталог: log_dir из conf · SHAV_LOGDIR · $APP/logs (если писать можно) · $SHAV_STATE/logs
+runlog_dir() {
+  _rd=$(conf_get log_dir "")
+  if [ -n "$_rd" ]; then printf '%s\n' "$_rd"; return 0; fi
+  if [ -n "${SHAV_LOGDIR:-}" ]; then printf '%s\n' "$SHAV_LOGDIR"; return 0; fi
+  _ra="$APP/logs"
+  if mkdir -p -- "$_ra" 2>/dev/null && [ -w "$_ra" ]; then printf '%s\n' "$_ra"; return 0; fi
+  printf '%s\n' "$SHAV_STATE/logs"
+}
+
+rlog() { # <метка> <текст> — строка в журнал текущего запуска
+  [ -n "${SHAV_RUNLOG:-}" ] || return 0
+  _rts=$(date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || echo '-')
+  printf '%s %s %s\n' "$_rts" "${1:-info}" "${2:-}" >> "$SHAV_RUNLOG" 2>/dev/null || :
+  return 0
+}
+
+runlog_prune() { # <сколько оставить> — старые запуски удаляются
+  _keep=${1:-$(conf_get log_keep 50)}
+  case $_keep in ''|*[!0-9]*) _keep=50 ;; esac
+  [ -d "${SHAV_LOGDIR:-}" ] || return 0
+  _pi=0
+  for _pf in $(ls -1t "$SHAV_LOGDIR"/*-run*.log 2>/dev/null || :); do
+    _pi=$((_pi + 1))
+    if [ "$_pi" -gt "$_keep" ] && [ "$_pf" != "${SHAV_RUNLOG:-}" ]; then
+      rm -f -- "$_pf" 2>/dev/null || :
+    fi
+  done
+  return 0
+}
+
+runlog_start() { # <argv> — новый файл запуска; выключено при log_enabled=0
+  [ "$(conf_get log_enabled 1)" = 1 ] || return 0
+  # вложенный запуск (GUI/TUI/скрипт уже открыли журнал) — дописываем в него
+  if [ -n "${SHAV_RUNLOG:-}" ] && [ -w "${SHAV_RUNLOG%/*}" ]; then
+    SHAV_LOGDIR=${SHAV_RUNLOG%/*}; export SHAV_LOGDIR
+    rlog start "вложенный запуск: shav ${1:-}"
+    return 0
+  fi
+  SHAV_LOGDIR=$(runlog_dir); export SHAV_LOGDIR
+  mkdir -p -- "$SHAV_LOGDIR" 2>/dev/null || return 0
+  _day=$(date '+%d%m%Y' 2>/dev/null || echo 00000000)
+  _rn=1
+  while [ -e "$SHAV_LOGDIR/$_day-run$_rn.log" ]; do _rn=$((_rn + 1)); done
+  SHAV_RUNLOG="$SHAV_LOGDIR/$_day-run$_rn.log"; export SHAV_RUNLOG
+  {
+    printf '# shav %s · запуск %s-run%s · %s\n' "$VERSION" "$_day" "$_rn" \
+      "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo '-')"
+    printf '# argv: shav %s\n' "${1:-}"
+    printf '# cwd: %s · pid: %s · ядро: %s · пользователь: %s\n' \
+      "$(pwd)" "$$" "$(conf_get engine_default py)" "${USER:-${LOGNAME:-—}}"
+  } >> "$SHAV_RUNLOG" 2>/dev/null || :
+  rlog start "запуск shav ${1:-}"
+  runlog_prune
+}
+
+die() { echo "shav: $*" >&2; rlog err "$*"; exit 2; }
 
 conf_get() {  # $1 — ключ, $2 — дефолт: связка читает conf без внешних утилит
   _v=""
@@ -198,6 +269,66 @@ shav_json_str() { # <строка> — безопасная строка для 
 
 shav_emit init
 
+logs_cmd() { # path | list [N] | tail [N] [файл] | open [файл] | clean [N] | line <метка> <текст>
+  _lsub=${1:-list}
+  if [ $# -gt 0 ]; then shift; fi
+  _ldir=$(runlog_dir)
+  case $_lsub in
+    path|dir)
+      printf '%s\n' "$_ldir" ;;
+    list|ls)
+      _lim=${1:-20}
+      case $_lim in ''|*[!0-9]*) _lim=20 ;; esac
+      if [ ! -d "$_ldir" ]; then echo "журналов пока нет: $_ldir"; return 0; fi
+      _li=0
+      for _lf in $(ls -1t "$_ldir"/*-run*.log 2>/dev/null || :); do
+        _li=$((_li + 1))
+        if [ "$_li" -gt "$_lim" ]; then break; fi
+        _lsz=$(wc -c < "$_lf" 2>/dev/null | tr -d ' ')
+        printf '%8s  %s\n' "${_lsz:-?}" "${_lf##*/}"
+      done
+      if [ "$_li" = 0 ]; then echo "журналов пока нет: $_ldir"; fi ;;
+    tail|show)
+      _ln=${1:-40}
+      case $_ln in ''|*[!0-9]*) _ln=40 ;; esac
+      if [ $# -gt 1 ]; then shift; _lfile=$1; else _lfile=${SHAV_RUNLOG:-}; fi
+      if [ -z "$_lfile" ]; then
+        _lfile=$(ls -1t "$_ldir"/*-run*.log 2>/dev/null | head -1 || :)
+      fi
+      if [ -z "$_lfile" ]; then echo "журналов пока нет: $_ldir" >&2; return 1; fi
+      case $_lfile in /*) ;; *) _lfile="$_ldir/$_lfile" ;; esac
+      [ -f "$_lfile" ] || { echo "нет файла: $_lfile" >&2; return 1; }
+      printf '# %s\n' "$_lfile"
+      tail -n "$_ln" -- "$_lfile" ;;
+    open)
+      _lfile=${1:-${SHAV_RUNLOG:-}}
+      if [ -z "$_lfile" ]; then
+        _lfile=$(ls -1t "$_ldir"/*-run*.log 2>/dev/null | head -1 || :)
+      fi
+      if [ -z "$_lfile" ] || [ ! -f "$_lfile" ]; then echo "журналов пока нет: $_ldir" >&2; return 1; fi
+      if command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$_lfile" >/dev/null 2>&1 || :
+      fi
+      printf '%s\n' "$_lfile" ;;
+    clean|prune)
+      _lkeep=${1:-$(conf_get log_keep 50)}
+      SHAV_LOGDIR="$_ldir"
+      runlog_prune "$_lkeep"
+      echo "оставлено не больше $_lkeep файлов в $_ldir" ;;
+    line|add)
+      # для GUI/TUI: пишет в журнал текущего запуска, а без него — в последний
+      if [ -z "${SHAV_RUNLOG:-}" ]; then
+        SHAV_RUNLOG=$(ls -1t "$_ldir"/*-run*.log 2>/dev/null | head -1 || :)
+      fi
+      if [ -z "${SHAV_RUNLOG:-}" ]; then
+        runlog_start "logs line"
+      fi
+      rlog "${1:-info}" "${2:-}" ;;
+    *)
+      die "logs: path | list [N] | tail [N] [файл] | open [файл] | clean [N] | line <метка> <текст>" ;;
+  esac
+}
+
 usage() {
   cat <<USAGE
 shav $VERSION — антивирус: скан (Python по умолчанию, Rust быстрый) + база (C++) + сеть (Python) + sh-связка
@@ -217,6 +348,7 @@ shav $VERSION — антивирус: скан (Python по умолчанию, 
   shav net fetch|build [--src DIR]                  скачать сырьё / собрать базу
   shav quarantine list | restore <id> | purge
   shav stats [--json]                               сводка: база, карантин, журнал сканов
+  shav logs [path|list|tail|open|clean]             журналы запусков: logs/ДДММГГГГ-runN.log
   shav plugin list [--json] [--tags T] [--enabled]  каталог плагинов (API 2)
   shav plugin new <id> | info <id> | on|off <id> | doctor | path  управление плагинами
   shav conf list | get <ключ> | set <ключ=значение>
@@ -583,7 +715,7 @@ sh_scan() {
     esac
   done
   _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-scan.XXXXXX") || die "не создан временный каталог"
-  trap 'rm -rf -- "$_tmpd"' EXIT INT TERM
+  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT INT TERM
   : > "$_tmpd/paths"; : > "$_tmpd/flags"
   while [ $# -gt 0 ]; do
     case $1 in
@@ -637,6 +769,13 @@ sh_scan() {
   _nt=$(awk -F'\t' '$1=="DONE"{split($4,a,"=");t+=a[2]} END{print t+0}' "$_tmpd/out")
   shav_emit post_scan "$_nsc" "$_nt"
   SHAV_EXTRA_OUT=""
+  {
+    _plist=""
+    while IFS= read -r _lp; do
+      [ -n "$_lp" ] && _plist="$_plist $_lp"
+    done < "$_tmpd/paths"
+    rlog scan "пути:${_plist:- —} · проверено $_nsc · находок $_nt · карантин $_quar · код $_rc"
+  }
 
   if [ "$_json" = 1 ]; then
     sh_reportc json "$_tmpd/out" "" "$_tmpd/paths" ""
@@ -819,11 +958,12 @@ sh_check() {   # check <файл> [--json] [--no-log]
   [ -n "$_file" ] || die "check: нужен файл"
   [ -e "$_file" ] || die "check: файла нет: $_file"
   _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-check.XXXXXX") || die "не создан временный каталог"
-  trap 'rm -rf -- "$_tmpd"' EXIT INT TERM
+  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT INT TERM
   printf '%s\n' "$_file" > "$_tmpd/paths"
   _rc=0
   _sc=$(scan_core) || die "нет ядер скана — bash build.sh (Rust) или поставь python3 (py-ядро)"
   "$_sc" check --db "$DBFILE" --quar-dir "$SHAV_STATE/quarantine" "$_file" > "$_tmpd/out" || _rc=$?
+  rlog check "$_file · ядро ${_sc##*/} · код $_rc"
   if [ "$_json" = 1 ]; then
     sh_reportc json "$_tmpd/out" "" "$_tmpd/paths" ""
   else
@@ -838,8 +978,18 @@ sh_check() {   # check <файл> [--json] [--no-log]
   exit 0
 }
 
+SHAV_ARGV="$*"
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
+
+# журнал запуска (issue #10): logs/DDMMYYYY-runN.log, строка на каждое событие
+if [ "$cmd" != logs ]; then
+  runlog_start "$SHAV_ARGV"
+  trap 'rlog exit "код $?"' EXIT
+  _rest=""
+  if [ $# -gt 0 ]; then _rest=" $*"; fi
+  rlog cmd "$cmd$_rest"
+fi
 
 # --- плагины: команда shav plugin (API 2) ---
 plugin_meta_or() { # <файл> <ключ> — значение или «—»
@@ -1107,6 +1257,9 @@ case $cmd in
 
   quarantine)
     cmd_quarantine "$@"; exit $? ;;
+
+  logs)
+    logs_cmd "$@"; exit $? ;;
 
   db)
     if [ $# -gt 0 ]; then sub=$1; shift; else sub=info; fi
