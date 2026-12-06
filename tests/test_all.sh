@@ -562,4 +562,29 @@ fi
 grep -q 'assets/shav-logo.svg' install.sh || fail "4.6.2: install.sh не ставит логотип"
 echo "   логотип-контур, PNG, win/ и mkwin.sh удалены, доки чисты — ок"
 
+
+echo "== 26. 4.6.3: db verify без предупреждений в stderr"
+P26="$T/p26"; mkdir -p "$P26/db"
+cp db/signatures.db "$P26/db/signatures.db"
+env SHAV_DB="$P26/db" ./shav db verify > "$T/dbv26.out" 2> "$T/dbv26.err"
+[ "$?" = 0 ] || fail "4.6.3: db verify упал"
+grep -q 'записей: 7' "$T/dbv26.out" || fail "4.6.3: в выводе db verify нет итога"
+if grep -qi 'FutureWarning\|Warning' "$T/dbv26.err"; then
+  fail "4.6.3: db verify пишет предупреждения в stderr: $(cat "$T/dbv26.err")"
+fi
+python3 - "$PWD" <<'PYEOF26'
+import importlib.util as u
+import sys
+root = sys.argv[1]
+spec = u.spec_from_file_location("ds26", root + "/lib/dbstore.py")
+m = u.module_from_spec(spec)
+spec.loader.exec_module(m)
+r = m.compile_regex(r"<[?]php[[:space:]]*(eval|assert)[[:space:]]*\(")
+assert r is not None, "compile_regex не скомпилировал POSIX-паттерн"
+hit = r.search("<?php eval ( x ")
+assert hit, "regex с [[:space:]] не матчится после трансляции"
+PYEOF26
+echo "   db verify, нет предупреждений, compile_regex с POSIX-классом — ок"
+
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

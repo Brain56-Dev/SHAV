@@ -41,15 +41,40 @@ import os
 import re
 import shutil
 import sqlite3
+import string
 import sys
 import time
 
 STORE_VERSION = "1.0"
-SHAV_VERSION = "4.6.2"
+SHAV_VERSION = "4.6.3"
 MAGIC = b"SQLite format 3\x00"
 KINDS = ("H", "M", "B", "R", "F")
 SEVERITIES = ("low", "medium", "high", "critical")
 KIND_NAMES = {"H": "sha256", "M": "md5", "B": "bytes", "R": "regex", "F": "name"}
+
+_POSIX_REPL = {
+    "space": r"\t\n\x0b\f\r ",
+    "digit": "0-9",
+    "xdigit": "0-9A-Fa-f",
+    "alpha": "A-Za-z",
+    "alnum": "0-9A-Za-z",
+    "upper": "A-Z",
+    "lower": "a-z",
+    "blank": r"\t ",
+    "cntrl": r"\x00-\x1f\x7f",
+    "graph": r"\x21-\x7e",
+    "print": r"\x20-\x7e",
+    "punct": re.escape(string.punctuation),
+}
+
+
+def compile_regex(value):
+    """POSIX ERE -> Python re, как в ядре: без трансляции `[[:space:]]`
+    Python 3.12 ругается FutureWarning на вложенный set в stderr."""
+    pat = re.sub(r"\[:([a-z]+):\]",
+                 lambda m: _POSIX_REPL.get(m.group(1), m.group(0)), value)
+    pat = pat.replace("\\<", "\\b").replace("\\>", "\\b")
+    return re.compile(pat)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -294,7 +319,7 @@ def verify(path):
                 errors.append(f"id={row['id']}: байтовый образец не hex/??")
             elif kind in ("R", "F"):
                 try:
-                    re.compile(value)
+                    compile_regex(value)
                 except re.error as e:
                     errors.append(f"id={row['id']}: regex не компилируется ({e})")
             if not name:
@@ -335,7 +360,7 @@ def _verify_text(path, errors, stats, by_kind):
                 errors.append(f"строка {n}: байтовый образец не hex/??")
             elif kind in ("R", "F"):
                 try:
-                    re.compile(value)
+                    compile_regex(value)
                 except re.error as e:
                     errors.append(f"строка {n}: regex не компилируется ({e})")
             if not name:
