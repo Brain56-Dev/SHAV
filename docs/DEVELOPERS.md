@@ -224,13 +224,16 @@ smoke, GUI-смоук (если есть GTK), регрессии первого
 
 ## 14. Релиз
 
-1. Поднять версию: `shav`, три ядра, TUI, GUI, `PKGBUILD`, `CHANGELOG.md`,
-   `README.md`, `docs/STRUCTURE.md`.
-2. Записать раздел в `CHANGELOG.md` (`## 4.3.0 — …`).
+1. Поднять версию связки: `shav`, TUI, GUI, `CHANGELOG.md`, `README.md`,
+   `docs/STRUCTURE.md`. **Версии ядер (`core-py`, `core-rs`, `core-cpp`) не
+   поднимаем вместе со связкой** — у них своя нумерация (см. STRUCTURE,
+   «Версии: связка и ядра»). Версию ядра меняем только если менялось само
+   ядро.
+2. Записать раздел в `CHANGELOG.md` (`## 4.6.1 — …`).
 3. Коммит, PR, merge в `main`.
-4. Тег `v4.3.0` и push тега — GitHub Actions соберёт ядра, прогонит сьют,
+4. Тег `v4.6.1` и push тега — GitHub Actions соберёт ядра, прогонит сьют,
    соберёт `dist/`, сгенерирует текст релиза (`tools/release_notes.sh`) и
-   опубликует Release с архивом `shav-4.3.0.tar.gz`, базой и `SHA256SUMS`.
+   опубликует Release с архивом `shav-4.6.1.tar.gz`, базой и `SHA256SUMS`.
 5. Обновить wiki (`docs/` → wiki-страницы) и граф Obsidian.
 
 ## 15. Стиль кода

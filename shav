@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 4.6.0 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
+# shav 4.6.1 — единый пускач: CLI + TUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI и GTK3 GUI — интерфейсы.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.6.0"
+VERSION="4.6.1"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -1224,13 +1224,18 @@ case $cmd in
     usage; exit 0 ;;
 
   version|--version|-V)
+    # Версии ядер независимы от версии связки: у каждого ядра своя нумерация.
     echo "shav $VERSION (связка)"
-    if _sc=$(scan_core); then echo "  скан: $($_sc version)"; else echo "  скан: не собран (bash build.sh, нужен rustc)"; fi
+    if [ -x "$APP/bin/shav-core-py" ] && command -v "${PYTHON:-python3}" >/dev/null 2>&1; then
+      echo "  ядро py:  $("$APP/bin/shav-core-py" version)"
+    else echo "  ядро py:  недоступно (нужны python3 и bin/shav-core-py)"; fi
+    if [ -x "$APP/bin/shav-scan" ]; then
+      echo "  ядро rs:  $("$APP/bin/shav-scan" version)"
+    else echo "  ядро rs:  не собрано (bash build.sh, нужен rustc)"; fi
+    if [ -x "$APP/bin/shav-db" ]; then
+      echo "  ядро cpp: $("$APP/bin/shav-db" version)"
+    else echo "  ядро cpp: не собрано (база — через lib/dbstore.py)"; fi
     echo "  по умолчанию: $(conf_get engine_default py) (ключ engine_default)"
-    if _dt=$(db_tool); then echo "  база: $($_dt version)"; else echo "  база: не собран (bash build.sh)"; fi
-    if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -x "$APP/bin/shav-core-py" ]; then
-      echo "  сеть/скан py: $("$APP/bin/shav-core-py" version)"
-    else echo "  сеть/скан py: недоступно (нужны python3 и bin/shav-core-py)"; fi
     exit 0 ;;
 
   doctor)

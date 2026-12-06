@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# shav.py — CLI shav для Windows (бета 4.6.0).
+# shav.py — CLI shav для Windows (бета 4.6.1).
 # Повторяет основные команды связки sh: scan, check, db, plugin, stats,
 # doctor, version, selftest, net. Плагины sh-хуков не исполняются (нет sh),
 # но каталог, метаданные и включение/выключение доступны.
@@ -13,7 +13,7 @@ import sys
 import time
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = "4.6.0"
+VERSION = "4.6.1"
 CORE = os.path.join(APP, "core-py", "shav-core-py")
 DBSTORE = os.path.join(APP, "lib", "dbstore.py")
 DBSOURCES = os.path.join(APP, "lib", "dbsources.py")

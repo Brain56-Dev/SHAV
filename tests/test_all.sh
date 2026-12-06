@@ -527,4 +527,22 @@ assert m.App.rail_width(app) == 0
 PYEOF23
 echo "   логотип SVG, install.sh, режимы панели GUI/TUI, иконки всех экранов — ок"
 
+
+echo "== 24. 4.6.1: версии ядер независимы от версии связки"
+HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\)".*/\1/p' shav | head -1)
+[ -n "$HV" ] || fail "4.6.1: не нашёл VERSION связки в shav"
+case $HV in 4.6.1) ;; *) fail "4.6.1: версия связки $HV, ждали 4.6.1" ;; esac
+./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
+grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
+grep -q 'ядро py:.*shav-core-py 2.1.1' "$T/ver24" || fail "4.6.1: py-ядро не 2.1.1"
+grep -q 'ядро rs:.*shav-scan 0.5.1' "$T/ver24" || fail "4.6.1: rs-ядро не 0.5.1"
+grep -q 'ядро cpp:.*shav-db 0.5.1' "$T/ver24" || fail "4.6.1: cpp-ядро не 0.5.1"
+grep -q "ядро py:.*$HV" "$T/ver24" && fail "4.6.1: py-ядро повторяет версию связки"
+grep -q "ядро rs:.*$HV" "$T/ver24" && fail "4.6.1: rs-ядро повторяет версию связки"
+grep -q "ядро cpp:.*$HV" "$T/ver24" && fail "4.6.1: cpp-ядро повторяет версию связки"
+grep -q 'CORE_VERSION = "2.1.1"' core-py/shav-core-py || fail "4.6.1: в py-ядре нет CORE_VERSION"
+grep -q 'shav-scan 0.5.1' core-rs/src/main.rs || fail "4.6.1: в rs-ядре нет версии 0.5.1"
+grep -q 'shav-db 0.5.1' core-cpp/core.cpp || fail "4.6.1: в cpp-ядре нет версии 0.5.1"
+echo "   связка $HV, ядра py 2.1.1 · rs 0.5.1 · cpp 0.5.1, совпадений нет — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
