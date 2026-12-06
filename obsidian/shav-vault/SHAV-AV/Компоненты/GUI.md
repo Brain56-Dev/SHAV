@@ -2,7 +2,7 @@
 tags: [shav, компонент, gui]
 updated: 2026-12-06
 ---
-# GUI — GTK3 (gui/shav_gui.py, 1.1)
+# GUI — GTK3 (gui/shav_gui.py, 1.2)
 
 Лёгкий графический интерфейс: один файл, GTK3 + PyGObject, без сторонних
 библиотек. Запуск: `shav-gui` или `shav gui`.
