@@ -2,7 +2,7 @@
 tags: [shav, компонент]
 updated: 2026-12-04
 ---
-# Ядро базы — C++ (bin/shav-db)
+# Ядро базы — C++ (bin/shav-db, версия ядра 0.5.1)
 
 Единственный инструмент базы с 2.6.0: `verify` (формат, hex64, severity,
 повторы), `stats`, `delta` (+/- строки), `apply`, `dedup`, `selftest`, `version`.

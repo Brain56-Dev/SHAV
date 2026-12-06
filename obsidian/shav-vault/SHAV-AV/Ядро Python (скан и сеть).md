@@ -2,7 +2,7 @@
 tags: [shav, компонент]
 updated: 2026-12-04
 ---
-# Ядро Python — bin/shav-core-py (флагман с 2.8.0)
+# Ядро Python — bin/shav-core-py (флагман с 2.8.0, версия ядра 2.1.1)
 
 Третье ядро shav: Python 3, только stdlib. **Скан по умолчанию**
 (`engine_default=py`), работает без компилятора — python3 есть почти в каждом

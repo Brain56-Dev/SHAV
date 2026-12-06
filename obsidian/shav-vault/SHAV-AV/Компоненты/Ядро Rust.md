@@ -2,7 +2,7 @@
 tags: [shav, компонент]
 updated: 2026-12-04
 ---
-# Ядро скана — Rust (bin/shav-scan)
+# Ядро скана — Rust (bin/shav-scan, версия ядра 0.5.1)
 
 Быстрый **альтернативный** сканер. С 2.8.0 ядро по умолчанию — Python
 (`engine_default=py`), Rust включается `SHAV_ENGINE=rs` или
