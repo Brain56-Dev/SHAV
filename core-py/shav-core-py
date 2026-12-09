@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# core-py/shav-core-py — ФЛАГМАНСКОЕ ядро shav-core-py 2.1.1 (Python 3, только stdlib).
+# core-py/shav-core-py — ФЛАГМАНСКОЕ ядро shav-core-py 2.2.0 (Python 3, только stdlib).
 # Версия ядра своя и не совпадает с версией связки shav.
 #
 # РОЛЬ В ПРОЕКТЕ (см. obsidian: «Ядро Python», docs/STRUCTURE.md)
@@ -23,6 +23,9 @@
 #               [--progress] [--jobs N] [--incremental STATE] [--max-files N]
 #               [--arch-depth N] [--quarantine]
 #               (--quarantine — автономный карантин для standalone-ядер)
+#   serve       [--db F] [--cache PATH] — построчный JSON-RPC (6.0-beta):
+#               читает {"cmd":"scan|check","path":...,"db":...,"opts":{...}}
+#               из stdin, отвечает JSON-строкой; ядро не перезапускается.
 #   selftest    [--db F]
 #   net update  --url U --db D [--mirrors CSV] [--want HEX] [--pubkey HEX]
 #               [--mode full|delta] [--ed25519 PATH] [--conf PATH]
@@ -74,7 +77,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-CORE_VERSION = "2.1.1"
+CORE_VERSION = "2.2.0"
 UA = f"shav-net/{CORE_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -1438,15 +1441,104 @@ def net_doctor(args):
 
 
 # ================================================================ диспетчер
+def cmd_serve(args):
+    """Serve-режим (6.0-beta): построчный JSON-RPC поверх scan/check.
+
+    Демон shavd держит ядро одним процессом и шлёт по одной JSON-строке:
+      {"cmd":"scan"|"check","path":...,"db":...,"opts":{...}}
+    В opts поддерживаются ключи run_scan (cache, jobs, heur, max_mb, ...).
+    Ответ — одна JSON-строка: {"ok":true,"findings":[...],"stats":{...}}
+    или {"error":...}. Ядро НЕ перезапускается между запросами.
+    """
+    import contextlib
+    base_db = None
+    base_cache = None
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError as e:
+            print(json.dumps({"error": f"не JSON: {e}"}, ensure_ascii=False),
+                  flush=True)
+            continue
+        if req.get("cmd") not in ("scan", "check"):
+            print(json.dumps({"error": "неизвестная serve-команда"},
+                             ensure_ascii=False), flush=True)
+            continue
+        path = req.get("path", "")
+        if not path:
+            print(json.dumps({"error": "нет path"}, ensure_ascii=False),
+                  flush=True)
+            continue
+        opts = req.get("opts", {}) or {}
+        db = req.get("db") or opts.get("db") or base_db
+        cache = opts.get("cache") or base_cache
+        if db is None:
+            print(json.dumps({"error": "нет db"}, ensure_ascii=False),
+                  flush=True)
+            continue
+        base_db = db
+        if cache:
+            base_cache = cache
+        a = ["--db", db]
+        if cache:
+            a += ["--cache", cache]
+        for k in ("max_mb", "regex_kb", "jobs", "incremental", "max_files",
+                  "arch_depth"):
+            if k in opts:
+                a += [f"--{k}", str(opts[k])]
+        h = opts.get("heur")
+        if h:
+            a += ["--heur", h if isinstance(h, str) else ",".join(h)]
+        if opts.get("quarantine"):
+            a += ["--quarantine"]
+        if opts.get("progress"):
+            a += ["--progress"]
+        a += [path]
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = run_scan(req.get("cmd"), a)
+            out = buf.getvalue()
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+            out = buf.getvalue()
+        except Exception as e:
+            print(json.dumps({"error": f"{type(e).__name__}: {e}"},
+                             ensure_ascii=False), flush=True)
+            continue
+        findings = []
+        stats = {}
+        for ln in out.splitlines():
+            if ln.startswith("THREAT\t"):
+                parts = ln.split("\t")
+                findings.append({"path": parts[1] if len(parts) > 1 else "",
+                                 "name": parts[2] if len(parts) > 2 else "",
+                                 "severity": parts[3] if len(parts) > 3 else "",
+                                 "type": parts[4] if len(parts) > 4 else "",
+                                 "detail": parts[5] if len(parts) > 5 else ""})
+            elif ln.startswith("DONE\t"):
+                for kv in ln.split("\t")[1:]:
+                    if "=" in kv:
+                        k, v = kv.split("=", 1)
+                        stats[k] = v
+        resp = {"ok": True, "rc": rc, "findings": findings, "stats": stats}
+        print(json.dumps(resp, ensure_ascii=False), flush=True)
+
+
 def main(argv):
     if len(argv) < 1:
-        print("usage: shav-core-py scan|check|selftest|version|"
+        print("usage: shav-core-py scan|check|selftest|version|serve|"
               "net update|net doctor|net check", file=sys.stderr)
         return 2
     cmd, rest = argv[0], argv[1:]
     if cmd == "version":
         print(f"shav-core-py {CORE_VERSION}")
         return 0
+    if cmd == "serve":
+        return cmd_serve(rest)
     if cmd == "selftest":
         cmd_selftest(rest)
     if cmd == "scan" or cmd == "check":

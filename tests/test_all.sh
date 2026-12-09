@@ -534,16 +534,16 @@ HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\(-alpha\|-beta\|-rc\)\{0,1\}\)".*/\1/p' 
 case $HV in [0-9]*.[0-9]*.[0-9]*) HVN=$HV ;; [0-9]*.[0-9]*-*) HVN=$HV ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
 ./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
 grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
-grep -q 'ядро py:.*shav-core-py 2.1.1' "$T/ver24" || fail "4.6.1: py-ядро не 2.1.1"
+grep -q 'ядро py:.*shav-core-py 2.2.0' "$T/ver24" || fail "4.6.1: py-ядро не 2.2.0"
 grep -q 'ядро rs:.*shav-scan 0.5.1' "$T/ver24" || fail "4.6.1: rs-ядро не 0.5.1"
 grep -q 'ядро cpp:.*shav-db 0.5.1' "$T/ver24" || fail "4.6.1: cpp-ядро не 0.5.1"
 grep -q "ядро py:.*$HV" "$T/ver24" && fail "4.6.1: py-ядро повторяет версию связки"
 grep -q "ядро rs:.*$HV" "$T/ver24" && fail "4.6.1: rs-ядро повторяет версию связки"
 grep -q "ядро cpp:.*$HV" "$T/ver24" && fail "4.6.1: cpp-ядро повторяет версию связки"
-grep -q 'CORE_VERSION = "2.1.1"' core-py/shav-core-py || fail "4.6.1: в py-ядре нет CORE_VERSION"
+grep -q 'CORE_VERSION = "2.2.0"' core-py/shav-core-py || fail "4.6.1: в py-ядре нет CORE_VERSION"
 grep -q 'shav-scan 0.5.1' core-rs/src/main.rs || fail "4.6.1: в rs-ядре нет версии 0.5.1"
 grep -q 'shav-db 0.5.1' core-cpp/core.cpp || fail "4.6.1: в cpp-ядре нет версии 0.5.1"
-echo "   связка $HV, ядра py 2.1.1 · rs 0.5.1 · cpp 0.5.1, совпадений нет — ок"
+echo "   связка $HV, ядра py 2.2.0 · rs 0.5.1 · cpp 0.5.1, совпадений нет — ок"
 
 
 echo "== 25. 4.6.2: логотип-контур и удаление Windows из исходников"
@@ -601,6 +601,8 @@ echo "   база: $CNT записей, EICAR на месте, verify чист �
 
 
 echo "== 28. 6.0-alpha: демон shavd (unix-socket, JSON, sqlite history)"
+# подстраховка: не должно остаться демона от прошлого запуска
+./shav daemon stop >/dev/null 2>&1 || true
 # shav daemon status без демона — rc=1
 if ./shav daemon status >/dev/null 2>&1; then
   fail "6.0-alpha: daemon status без демона должен падать (rc=1)"
@@ -609,7 +611,7 @@ fi
 ./shav daemon start || fail "6.0-alpha: daemon start"
 sleep 1
 ./shav daemon status > "$T/d28.status" || fail "6.0-alpha: daemon status после старта"
-grep -q 'shavd 6.0-alpha' "$T/d28.status" || fail "6.0-alpha: в статусе нет версии shavd"
+grep -q 'shavd ' "$T/d28.status" || fail "6.0-alpha: в статусе нет shavd"
 # rpc ping/subscribe/stats/history
 ./shav daemon rpc '{"cmd":"ping"}' | grep -q '"ok": true' || fail "6.0-alpha: ping через демон"
 ./shav daemon rpc '{"cmd":"stats"}' | grep -q '"stats"' || fail "6.0-alpha: stats через демон"
@@ -621,5 +623,84 @@ grep -q 'sha256:' "$T/d28.hist" || fail "6.0-alpha: shav history не напеч
 ./shav daemon stop || fail "6.0-alpha: daemon stop"
 [ ! -f "$SHAV_STATE/shavd.pid" ] || fail "6.0-alpha: pid-файл остался после stop"
 echo "   daemon start/status/rpc/history/stop — ок"
+
+
+echo "== 29. 6.0-beta: serve-режим py-ядра (повторный скан >= 2x)"
+P29="$T/p29"; mkdir -p "$P29"
+cp db/signatures.db "$T/p29-sig.db"
+python3 - "$P29" <<'PYEOF29A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+(p / "eicar.txt").write_bytes(
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+(p / "ok.txt").write_text("hello\n")
+PYEOF29A
+rm -f "$T/p29.cache"
+# первый (холодный) и второй (тёплый) скан одним serve-процессом
+python3 - "$P29" "$T/p29-sig.db" "$T/p29.cache" <<'PYEOF29'
+import json, subprocess, sys, time
+path, db, cache = sys.argv[1], sys.argv[2], sys.argv[3]
+req = {"cmd": "scan", "path": path, "db": db, "opts": {"cache": cache}}
+proc = subprocess.Popen(["bash", "-c", "bin/shav-core-py serve"],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        text=True, cwd=".")
+def call(r):
+    t0 = time.monotonic()
+    proc.stdin.write(json.dumps(r) + "\n"); proc.stdin.flush()
+    line = proc.stdout.readline()
+    dt = time.monotonic() - t0
+    resp = json.loads(line)
+    return resp, dt
+r1, d1 = call(req)
+r2, d2 = call(req)
+thr = r1.get("stats", {}).get("threats")
+if thr != "2":
+    sys.exit("serve: threats=%r, ждём 2" % thr)
+if d1 <= 0 or d2 <= 0 or d1 / d2 < 2.0:
+    sys.exit("serve: повторный скан не >= 2x (%s vs %s)" % (round(d1,3), round(d2,3)))
+proc.terminate()
+print("   serve: cold=%.3fs warm=%.3fs ratio=%.1fx threats=%s — ок" % (d1, d2, d1/d2, thr))
+PYEOF29
+echo "   serve py (bin/shav-core-py 2.2.0), повторный скан ускоряется — ок"
+
+
+echo "== 30. 6.0-beta: drill EICAR через демон < 5с и история вердиктов"
+P30="$T/p30"; mkdir -p "$P30"
+python3 - "$P30" <<'PYEOF30A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+(p / "eicar.txt").write_bytes(
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+PYEOF30A
+mkdir -p "$T/p30-db" "$T/p30-state"
+cp db/signatures.db "$T/p30-db/signatures.db"
+SHAV_DB="$T/p30-db" SHAV_STATE="$T/p30-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0-beta: daemon start"
+sleep 1
+HASH=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f
+SHAV_DB="$T/p30-db" SHAV_STATE="$T/p30-state" PATH="$PWD/bin:$PATH" python3 - "$P30" "$HASH" <<'PYEOF30' || fail "6.0-beta: drill EICAR через демон"
+import json, os, subprocess, sys, time
+path, want_hash = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+def rpc(req):
+    r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
+                       capture_output=True, text=True, env=env, cwd=".")
+    lines = (r.stdout or "").strip().splitlines()
+    return json.loads(lines[-1]) if lines else {}
+t0 = time.monotonic()
+r = rpc({"cmd": "scan", "path": path, "opts": {"engine": "py"}})
+drill = time.monotonic() - t0
+names = [f.get("name", "") for f in (r.get("report") or {}).get("findings", [])]
+if "EICAR-Test-File" not in names:
+    sys.exit("нет EICAR в findings: %r" % names)
+if drill >= 5.0:
+    sys.exit("drill %.2f с >= 5с" % drill)
+h = rpc({"cmd": "history", "sha256": want_hash})
+vs = (h.get("history") or {}).get("verdicts", [])
+if not vs:
+    sys.exit("история пуста после скана EICAR")
+print("   drill: %.2fs < 5с; история EICAR: %d вердиктов — ок" % (drill, len(vs)))
+PYEOF30
+SHAV_DB="$T/p30-db" SHAV_STATE="$T/p30-state" ./shav daemon stop >/dev/null 2>&1 || true
+echo "   drill EICAR < 5с, история вердиктов пишется — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

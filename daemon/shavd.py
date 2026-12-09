@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""daemon/shavd.py — демон shav «Обитель» (6.0-alpha).
+"""daemon/shavd.py — демон shav «Обитель» (6.0-beta).
 
 Единый демон, через который клиенты (GUI/TUI/CLI/бот) общаются с ядрами.
 Только stdlib: asyncio + sqlite3. Сокет — unix-socket в XDG_RUNTIME_DIR,
@@ -29,7 +29,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = "6.0-alpha"
+VERSION = "6.0-beta"
 
 DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))
@@ -87,6 +87,9 @@ class Shavd:
         self.subscriptions = {}       # reader -> {writer}
         self.last_activity = now()
         self.stop = False
+        self._serve_proc = None       # serve-процесс py-ядра (6.0-beta)
+        self._serve_lock = asyncio.Lock()
+        self._serve_ready = asyncio.Event()
 
     # ------------------------------------------------------------- запись
     def _record_event(self, kind, payload, ts=None):
@@ -179,35 +182,126 @@ class Shavd:
         return {"ok": True}
 
     # ------------------------------------------------------------- сканирование
+    async def _warmup(self):
+        """Прогрев serve-процесса при старте демона (не блокирует приём)."""
+        try:
+            await asyncio.wait_for(self._serve(), 30)
+        except Exception:
+            pass
+
+    async def _serve(self):
+        """Поднять serve-процесс py-ядра, если его ещё нет."""
+        if self._serve_proc is not None and self._serve_proc.returncode is None:
+            await self._serve_ready.wait()
+            return self._serve_proc
+        db_path = os.environ.get("SHAV_DB", "")
+        dbfile = str(Path(db_path) / "signatures.db") if db_path else ""
+        cache = str(Path(os.environ.get("SHAV_STATE", "")) / "verdicts.cache") \
+            if os.environ.get("SHAV_STATE") else ""
+        args = ["shav-core-py", "serve"]
+        if dbfile:
+            args += [dbfile]
+        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=env)
+        self._serve_proc = proc
+        self._serve_ready = asyncio.Event()
+        self._serve_db = dbfile
+        self._serve_cache = cache
+        # маленькая пауза, чтобы serve-процесс приступил к чтению stdin
+        await asyncio.sleep(0.1)
+        self._serve_ready.set()
+        return proc
+
     async def _scan(self, payload, writer):
-        """Минимальный scan через демон (alpha): по запросу клиента.
-        Для настоящего serve-скана ядром — используется позднее; сейчас
-        поднимаем существующее ядро subprocess и пишем вердикты в базу."""
+        """Scan через serve-ядро py (6.0-beta): демон держит ядро одним
+        процессом, повторный скан быстрее (кэш вердиктов + без старта)."""
         path = str(payload.get("path", ""))
         if not path:
             return {"error": "нет path"}
         opts = payload.get("opts", {}) or {}
-        self._record_event("scan", {"path": path})
-        # alpha: делегируем существующему CLI-сканированию shav
-        # (отдельный процесс). События прогресса идём по мере работы.
         engine = opts.get("engine", os.environ.get("SHAV_ENGINE", "py"))
-        proc = await asyncio.create_subprocess_exec(
-            "shav", "scan", path, "--json",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            env={**os.environ, "SHAV_ENGINE": engine})
-        out_b = await proc.communicate()
-        report = {}
+        self._record_event("scan", {"path": path, "engine": engine})
+        if engine != "py":
+            # rсовый serve-режим ещё не готов: fallback на CLI-скан
+            proc = await asyncio.create_subprocess_exec(
+                "shav", "scan", path, "--json",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                env={**os.environ, "SHAV_ENGINE": engine})
+            out_b = await proc.communicate()
+            report = {}
+            try:
+                report = json.loads(out_b[0].decode("utf-8", "replace"))
+            except Exception:
+                pass
+            self._record_event("done", {"report": report})
+            return {"ok": True, "report": report, "engine": engine}
+        # py: через serve-процесс (держим его живым)
+        proc = await self._serve()
+        if proc.stdin is None or proc.stdout is None:
+            return {"error": "serve-процесс не готов"}
+        req = {"cmd": "scan", "path": path, "db": self._serve_db,
+               "opts": dict(opts)}
+        if self._serve_cache:
+            req["opts"]["cache"] = self._serve_cache
+        await self._serve_ready.wait()
+        async with self._serve_lock:
+            try:
+                proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+                await proc.stdin.drain()
+                line = await asyncio.wait_for(proc.stdout.readline(), 300)
+            except (ConnectionError, BrokenPipeError) as e:
+                self._serve_proc = None
+                self._serve_ready = asyncio.Event()
+                return {"error": f"serve-процесс упал: {e}"}
+            except asyncio.TimeoutError:
+                return {"error": "serve-процесс не ответил за 300с"}
         try:
-            report = json.loads(out_b[0].decode("utf-8", "replace"))
+            resp = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            return {"error": "serve ответил не JSON"}
+        if not resp.get("ok"):
+            return {"error": resp.get("error") or "scan failed"}
+        for f in resp.get("findings", []):
+            fpath = f.get("path", "")
+            detail = f.get("detail", "")
+            sha = detail if (len(detail) == 64 and
+                             all(c in "0123456789abcdef" for c in detail)) else \
+                self._sha256_file(fpath)
+            name = f.get("name") or ""
+            self.record_verdict(sha, fpath, "py", "threat", 0,
+                                [name] if name else None)
+        self._record_event("done", {"report": resp})
+        return {"ok": True, "report": resp, "engine": "py"}
+
+    @staticmethod
+    def _sha256_file(path):
+        try:
+            import hashlib
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            return h.hexdigest()
         except Exception:
-            pass
-        threats = report.get("threats", 0)
-        for f in report.get("findings", []):
-            self.record_verdict(f.get("path"), f.get("path"), engine,
-                                "threat" if threats else "clean", f.get("score", 0),
-                                [f.get("name", "")] if f.get("name") else None)
-        self._record_event("done", {"report": report})
-        return {"ok": True, "report": report}
+            return ""
+
+    async def _close(self):
+        if self._serve_proc is not None and self._serve_proc.returncode is None:
+            try:
+                self._serve_proc.terminate()
+                await asyncio.wait_for(self._serve_proc.wait(), 3)
+            except Exception:
+                try:
+                    self._serve_proc.kill()
+                except Exception:
+                    pass
+            self._serve_proc = None
+        self._serve_ready = asyncio.Event()
 
     async def _action(self, payload):
         act = payload.get("act", "")
@@ -260,6 +354,7 @@ class Shavd:
                         self._send(writer, {"ok": True, "bye": True})
                         await self._flush(writer)
                         writer.close()
+                        await self._close()
                         self.stop = True
                         break
                     else:
@@ -297,6 +392,10 @@ class Shavd:
         except OSError:
             pass
         asyncio.create_task(self._idle_watch())
+        # прогрев: поднять serve-ядро заранее, чтобы первый клиентский
+        # scan был быстрым (drill EICAR < 5с)
+        if os.environ.get("SHAVD_WARMUP", "1") != "0":
+            asyncio.create_task(self._warmup())
         print(f"shavd {VERSION} · сокет {self.socket_path} · база {self.db_path}", flush=True)
         while not self.stop:
             await asyncio.sleep(0.5)

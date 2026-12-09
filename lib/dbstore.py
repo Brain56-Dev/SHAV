@@ -46,7 +46,7 @@ import sys
 import time
 
 STORE_VERSION = "1.0"
-SHAV_VERSION = "6.0-alpha"
+SHAV_VERSION = "6.0-beta"
 MAGIC = b"SQLite format 3\x00"
 KINDS = ("H", "M", "B", "R", "F")
 SEVERITIES = ("low", "medium", "high", "critical")

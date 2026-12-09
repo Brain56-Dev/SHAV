@@ -1,4 +1,4 @@
-# shav 6.0-alpha — собственный антивирус
+# shav 6.0-beta — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -15,7 +15,7 @@
 - **Логотип** — пиксельная морда волка в бейдже: `assets/shav-logo.svg`;
   варианты — `assets/brand/` (`wolf-a` графит, `wolf-b` бейдж, `wolf-c`
   ледяной). Ставится в меню и на рабочий стол.
-- **Версии ядер — свои:** связка 4.6.1, `shav-core-py` 2.1.1, `shav-scan`
+- **Версии ядер — свои:** связка 6.0-beta, `shav-core-py` 2.2.0, `shav-scan`
   0.5.1, `shav-db` 0.5.1. Релиз связки версии ядер не поднимает — только то
   ядро, которое менялось. `shav version` печатает все четыре.
 
@@ -42,17 +42,20 @@ shav net sources | doctor [URL] | update | fetch | build
 shav quarantine list | restore <id> | purge
 shav stats [--json] · conf list|get|set · update-check [--json]
 shav logs path | list | tail | open | clean          журналы запусков
-shav daemon start | status | stop | logs [N]        демон shavd (6.0-alpha)
+shav daemon start | status | stop | logs [N]        демон shavd (6.0-beta)
 shav history <sha256|md5>                           паспорт файла (демон)
 shav selftest | doctor [--deep] | tui | gui | forge | engine | version
 ```
 
-## Демон shavd (6.0-alpha)
+## Демон shavd (6.0-beta)
 
 `shav daemon start` поднимает фоновый демон `daemon/shavd.py` (unix-socket,
-JSON-протокол, sqlite-история вердиктов). `shav history <sha256>` показывает
-паспорт файла (первый/последний раз, изменения, доверие), `shav doctor --deep`
-проверяет демон. Демон опционален: без него всё работает как раньше.
+JSON-протокол, sqlite-история вердиктов). Сканирование идёт через
+**serve-ядро Python** (6.0-beta): демон держит `bin/shav-core-py serve`
+процессом, повторный скан быстрее первого, drill EICAR < 5 с.
+`shav history <sha256>` показывает паспорт файла (первый/последний раз,
+изменения, доверие), `shav doctor --deep` проверяет демон. Демон опционален:
+без него всё работает как раньше.
 Подробности — `docs/architecture-6.0.md` и `docs/roadmap-6.0.md`.
 
 ## Журналы запусков
