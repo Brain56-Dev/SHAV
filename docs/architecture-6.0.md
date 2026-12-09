@@ -2,9 +2,9 @@
 
 Документ описывает целевую архитектуру: клиенты общаются с антивирусом
 только через демон shavd по JSON-протоколу над unix-socket. Состояние на
-6.0-beta — демон с serve-ядром Python (scan без перезапуска ядра, повторный
-скан ≥2×, drill EICAR < 5 с); serve для Rust — следующий шаг (см.
-`docs/roadmap-6.0.md`).
+6.0-rc — демон с serve-ядром Python (повторный скан ≥2×, drill EICAR < 5 с)
+и реальными действиями (карантин/доверие/undo, 20/20); serve для Rust —
+следующий шаг (см. `docs/roadmap-6.0.md`).
 
 ## Слои
 
@@ -29,7 +29,8 @@
 читает JSON-ответы; между запросами ядро не перезапускается, кэш вердиктов
 (`--cache $SHAV_STATE/verdicts.cache`) делает повторный скан быстрее первого.
 Rust-ядро пока на CLI-fallback: `engine=rs` через демон вызывает
-`shav scan --json` (serve для rs — отдельный шаг).
+`shav scan --json` (serve для rs — отдельный шаг). С 6.0-rc `action`
+выполняет реальные операции: карантин, доверие, undo (restore + сброс).
 
 ## Компоненты 6.0-alpha
 
@@ -57,8 +58,8 @@ Rust-ядро пока на CLI-fallback: `engine=rs` через демон вы
 | `events` | limit | список событий |
 | `history` | sha256 | паспорт файла |
 | `record` | kind, payload | ok (событие подписчикам) |
-| `scan` | path, opts | ok + report (alpha: `shav scan --json`) |
-| `action` | act, id | ok (quarantine/trust/undo — alpha: заглушка) |
+| `scan` | path, opts | ok + report (serve py с 6.0-beta; rs — CLI) |
+| `action` | act, id | ok (6.0-rc: quarantine/trust/undo реальные) |
 | `shutdown` | — | ok, bye; демон завершается |
 
 ### CLI (shav)
@@ -77,12 +78,15 @@ Rust-ядро пока на CLI-fallback: `engine=rs` через демон вы
 `tests/test_all.sh`, секция 28: без демона `daemon status` падает (rc=1),
 `start` поднимает, `status` видит `shavd 6.0-alpha`, rpc ping/stats/history
 отвечают, `shav history` печатает sha256, `stop` убирает pid-файл.
+С 6.0-rc: секция 31 (карантин 20 файлов + undo 20/20) и 32
+(trust/undo/паритет py-rs).
 
 ## Решения и расхождения
 
 - **Alpha-ограничение**: `scan` и `action` в протоколе — тонкие заглушки над
   существующим CLI (subprocess `shav scan --json`) и пустыми записями.
-  В 6.0-beta `scan` через serve-ядро py; настоящий undo — 6.0-rc.
+  В 6.0-beta `scan` через serve-ядро py; с 6.0-rc `action` реальные
+  (карантин/доверие/undo).
 - **Rust без serve (6.0-beta)**: `engine=rs` через демон — fallback на
   CLI-скан; serve для shav-scan переносится на 6.0-rc (или отдельный шаг).
 - **Демон опционален**: отсутствие демона не ломает CLI/GUI/TUI —

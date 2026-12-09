@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""daemon/shavd.py — демон shav «Обитель» (6.0-beta).
+"""daemon/shavd.py — демон shav «Обитель» (6.0-rc).
 
 Единый демон, через который клиенты (GUI/TUI/CLI/бот) общаются с ядрами.
 Только stdlib: asyncio + sqlite3. Сокет — unix-socket в XDG_RUNTIME_DIR,
@@ -29,10 +29,12 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = "6.0-beta"
+VERSION = "6.0-rc"
 
 DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))
+
+SHAV_CLI = os.environ.get("SHAV_CLI", str(Path(__file__).resolve().parent.parent / "shav"))
 
 
 SCHEMA = """
@@ -198,7 +200,9 @@ class Shavd:
         dbfile = str(Path(db_path) / "signatures.db") if db_path else ""
         cache = str(Path(os.environ.get("SHAV_STATE", "")) / "verdicts.cache") \
             if os.environ.get("SHAV_STATE") else ""
-        args = ["shav-core-py", "serve"]
+        args = [os.environ.get("SHAV_CORE_PY",
+                              str(Path(__file__).resolve().parent.parent /
+                                  "bin" / "shav-core-py")), "serve"]
         if dbfile:
             args += [dbfile]
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
@@ -229,7 +233,7 @@ class Shavd:
         if engine != "py":
             # rсовый serve-режим ещё не готов: fallback на CLI-скан
             proc = await asyncio.create_subprocess_exec(
-                "shav", "scan", path, "--json",
+                SHAV_CLI, "scan", path, "--json",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 env={**os.environ, "SHAV_ENGINE": engine})
             out_b = await proc.communicate()
@@ -305,12 +309,75 @@ class Shavd:
 
     async def _action(self, payload):
         act = payload.get("act", "")
-        target = payload.get("id")
-        if act in ("quarantine", "trust", "undo"):
-            self.record_action(act, target)
-            # alpha: реальный undo/карантин выполняются CLI-функциями позднее.
-            return {"ok": True, "act": act, "id": target}
-        return {"error": f"неизвестное действие {act}"}
+        target = payload.get("id") or payload.get("sha256") or \
+            payload.get("path") or ""
+        if act not in ("quarantine", "trust", "undo"):
+            return {"error": f"неизвестное действие {act}"}
+        if not target:
+            return {"error": f"{act}: нужен id/sha256/path"}
+        # 1) undo карантина: восстановить файл через shav quarantine restore
+        if act == "undo":
+            restored = False
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    SHAV_CLI, "quarantine", "restore", str(target),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env={**os.environ})
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), 60)
+                if proc.returncode == 0:
+                    restored = True
+            except Exception:
+                pass
+            # 2) сброс доверия/вердиктов по sha256, если target — хэш
+            if len(str(target)) == 64 and \
+                    all(c in "0123456789abcdef" for c in str(target)):
+                self.db.execute(
+                    "UPDATE file_history SET trust='unknown' WHERE sha256=?",
+                    (str(target),))
+                self.db.commit()
+                self.record_action("undo", str(target))
+                return {"ok": True, "act": "undo", "id": target,
+                        "restored": restored, "trust": "unknown"}
+            if restored:
+                self.record_action("undo", target)
+                return {"ok": True, "act": "undo", "id": target,
+                        "restored": True}
+            return {"ok": False, "act": "undo", "id": target,
+                    "error": "не удалось восстановить из карантина"}
+        # 2) trust: пометить доверенным
+        if act == "trust":
+            sha = str(target)
+            if len(sha) == 64 and \
+                    all(c in "0123456789abcdef" for c in sha):
+                self.db.execute(
+                    "INSERT INTO file_history(sha256, first_seen, last_seen, changes, trust) "
+                    "VALUES(?,?,?,0,'trusted') "
+                    "ON CONFLICT(sha256) DO UPDATE SET trust='trusted', last_seen=excluded.last_seen",
+                    (sha, now(), now()))
+                self.db.commit()
+                self.record_action("trust", sha)
+                return {"ok": True, "act": "trust", "id": sha, "trust": "trusted"}
+            return {"ok": False, "act": "trust", "id": target,
+                    "error": "trust: нужен sha256"}
+        # 3) quarantine: поместить файл в карантин через CLI
+        if act == "quarantine":
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    SHAV_CLI, "scan", str(target), "--quarantine", "--fail-on", "medium",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env={**os.environ})
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), 300)
+                out = (out_b or b"").decode("utf-8", "replace")
+                ok = proc.returncode in (0, 1, 3)
+                self.record_action("quarantine", target)
+                return {"ok": ok, "act": "quarantine", "id": target,
+                        "rc": proc.returncode}
+            except Exception as e:
+                return {"ok": False, "act": "quarantine", "id": target,
+                        "error": f"{type(e).__name__}: {e}"}
+        return {"ok": False, "act": act, "id": target}
 
     # ------------------------------------------------------------- обработчик
     async def _handle(self, reader, writer):
