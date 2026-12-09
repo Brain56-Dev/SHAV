@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="6.0-alpha"
+VERSION="6.0-beta"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -1234,7 +1234,7 @@ shavd_rpc() { # <json-запрос> — отправить запрос демо
 import json, socket, sys
 sk, req = sys.argv[1], sys.argv[2]
 try:
-    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(4)
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(60)
     c.connect(sk); c.sendall((req + "\n").encode())
     buf = b""
     while True:

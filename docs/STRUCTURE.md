@@ -1,10 +1,11 @@
-# Структура проекта shav (6.0-alpha)
+# Структура проекта shav (6.0-beta)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
 базу, sh связывает всё вместе.** Интерфейсы — TUI (curses) и GUI (GTK3).
 С 6.0-alpha появляется **демон shavd** — единая точка доступа клиентов к
-истории вердиктов и фоновым операциям (unix-socket, JSON-протокол).
+истории вердиктов и фоновым операциям (unix-socket, JSON-протокол);
+с 6.0-beta скан идёт через serve-ядро Python.
 
 ```
 shav/
@@ -26,7 +27,8 @@ shav/
 ├── gui/shav_gui.py       GTK3 GUI (PyGObject; вызывает CLI shav)
 ├── tools/coreforge.py    Конструктор ядер (py/rs/cpp, 13 модулей)
 ├── plugins/              плагины API 2: 62 штуки, shav_on + shav_detect
-├── daemon/shavd.py        демон 6.0-alpha: unix-socket, JSON, sqlite history
+├── daemon/shavd.py        демон 6.0-beta: unix-socket, JSON, sqlite history,
+│                         serve-ядро py (повторный скан ≥2×)
 │                         (verdicts/events/file_history), подписка, idle-exit
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
 ├── assets/               логотип: shav-logo.svg (волк), brand/ — варианты и PNG
@@ -59,13 +61,17 @@ regex не ломал поля.
 **shav (POSIX sh)** — связка: CLI, отчёты, карантин, плагины, уведомления.
 Сеть с 2.7.0 не держит — делегирует Python-ядру.
 
-## Демон shavd (6.0-alpha)
+## Демон shavd (6.0-beta)
 
 **daemon/shavd.py** — фоновый демон на asyncio (только stdlib):
 - unix-socket `$XDG_RUNTIME_DIR/shav.sock` (по умолчанию `/run/user/<uid>`,
   права 0700), JSON-сообщения по одной строке `\n`-терминатором;
 - команды: `ping`, `subscribe` (поток событий), `stats`, `events`,
   `history <sha256>` (паспорт файла), `record`, `scan`, `action`, `shutdown`;
+- `scan` через **serve-ядро py** (6.0-beta): демон держит
+  `bin/shav-core-py serve` процессом, шлёт JSON по stdin; повторный скан
+  быстрее первого (кэш вердиктов), drill EICAR < 5 с; вердикты пишутся в
+  историю. `engine=rs` — fallback на CLI-скан;
 - sqlite-история `$SHAV_STATE/history.db` (WAL): таблицы `verdicts`,
   `events`, `file_history`;
 - самовыход через `--idle` секунд бездействия (по умолчанию 1800).
@@ -81,7 +87,7 @@ regex не ломал поля.
 
 | Ядро | Файл | Версия |
 |---|---|---|
-| py  | `core-py/shav-core-py` | 2.1.1 |
+| py  | `core-py/shav-core-py` | 2.2.0 |
 | rs  | `core-rs/src/main.rs`  | 0.5.1 |
 | cpp | `core-cpp/core.cpp`    | 0.5.1 |
 
