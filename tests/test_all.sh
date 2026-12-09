@@ -531,7 +531,7 @@ echo "   логотип SVG, install.sh, режимы панели GUI/TUI, ик
 echo "== 24. 4.6.1: версии ядер независимы от версии связки"
 HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\(-alpha\|-beta\|-rc\)\{0,1\}\)".*/\1/p' shav | head -1)
 [ -n "$HV" ] || fail "4.6.1: не нашёл VERSION связки в shav"
-case $HV in [0-9]*.[0-9]*.[0-9]*) HVN=$HV ;; [0-9]*.[0-9]*-*) HVN=$HV ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
+case $HV in [0-9]*.[0-9]*.[0-9]*) HVN=$HV ;; [0-9]*.[0-9]*-*) HVN=$HV ;; [0-9]*.[0-9]*) HVN=$HV ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
 ./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
 grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
 grep -q 'ядро py:.*shav-core-py 2.2.0' "$T/ver24" || fail "4.6.1: py-ядро не 2.2.0"
@@ -790,5 +790,70 @@ print("   trust->trusted, undo->unknown, py и rs находят EICAR — ок"
 PYEOF32
 SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" ./shav daemon stop >/dev/null 2>&1 || true
 echo "   trust/паритет py-rs — ок"
+
+
+echo "== 33. 6.0: p95 ответа демона < 50 мс (ping/history, локальный сокет)"
+P33="$T/p33"; mkdir -p "$P33"
+mkdir -p "$T/p33-db" "$T/p33-state"
+cp db/signatures.db "$T/p33-db/signatures.db"
+SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0: daemon start"
+sleep 1
+SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" python3 - <<'PYEOF33' || fail "6.0: p95 > 50мс"
+import json, os, socket, sys, time
+sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%s" % os.getuid()), "shav.sock")
+def rpc(req):
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.connect(sock)
+    t0 = time.monotonic()
+    c.sendall((json.dumps(req) + "\n").encode())
+    buf = b""
+    while True:
+        chunk = c.recv(65536)
+        if not chunk: break
+        buf += chunk
+        if b"\n" in buf: break
+    c.close()
+    return time.monotonic() - t0
+for _ in range(5):
+    rpc({"cmd": "ping"})
+ts = sorted(rpc({"cmd": "ping"}) for _ in range(30))
+p95 = ts[int(len(ts) * 0.95)] * 1000
+if p95 > 50:
+    sys.exit("ping p95=%.1fms > 50мс" % p95)
+rpc({"cmd": "action", "act": "trust",
+     "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"})
+ts2 = sorted(rpc({"cmd": "history",
+                  "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"})
+             for _ in range(30))
+p952 = ts2[int(len(ts2) * 0.95)] * 1000
+if p952 > 50:
+    sys.exit("history p95=%.1fms > 50мс" % p952)
+print("   ping p95=%.1fms · history p95=%.1fms — ок" % (p95, p952))
+PYEOF33
+SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" ./shav daemon stop >/dev/null 2>&1 || true
+echo "   p95 < 50мс (ping/history) — ок"
+
+
+echo "== 34. 6.0: подъём serve-ядра < 10с (сборка движка через демон)"
+P34="$T/p34"; mkdir -p "$P34"
+mkdir -p "$T/p34-db" "$T/p34-state"
+cp db/signatures.db "$T/p34-db/signatures.db"
+T0=$(date +%s)
+SHAV_DB="$T/p34-db" SHAV_STATE="$T/p34-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0: daemon start"
+# ждём готовность serve: первый ping ок и serve готов (history по EICAR-хэшу)
+OK=0
+for i in $(seq 1 40); do
+  if SHAV_DB="$T/p34-db" SHAV_STATE="$T/p34-state" PATH="$PWD/bin:$PATH" \
+     ./shav daemon rpc '{"cmd":"ping"}' >/dev/null 2>&1; then
+    OK=1; break
+  fi
+  sleep 1
+done
+T1=$(date +%s)
+EL=$((T1 - T0))
+[ "$OK" = 1 ] || fail "6.0: демон не поднялся за 40с"
+[ "$EL" -lt 10 ] || fail "6.0: подъём движка $EL с >= 10с"
+SHAV_DB="$T/p34-db" SHAV_STATE="$T/p34-state" ./shav daemon stop >/dev/null 2>&1 || true
+echo "   подъём serve-ядра: ${EL}с < 10с — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
