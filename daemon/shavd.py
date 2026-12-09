@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""daemon/shavd.py — демон shav «Обитель» (6.0).
+"""daemon/shavd.py — демон shav «Обитель» (6.1).
 
 Единый демон, через который клиенты (GUI/TUI/CLI/бот) общаются с ядрами.
 Только stdlib: asyncio + sqlite3. Сокет — unix-socket в XDG_RUNTIME_DIR,
@@ -29,7 +29,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = "6.0"
+VERSION = "6.1"
 
 DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))

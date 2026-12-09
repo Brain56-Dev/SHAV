@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# gui/window.py — ShavWindow: Adw.NavigationSplitView, Stack, реестр страниц (6.1).
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
+
+from .backend import Backend
+from .widgets import logo_texture, label
+from . import pages
+
+APP_ROWS = (
+    ("Сводка", "dashboard", "view-grid-symbolic", pages.DashboardPage),
+    ("Скан", "scan", "system-run-symbolic", pages.ScanPage),
+    ("Угрозы", "threats", "security-medium-symbolic", pages.ThreatsPage),
+    ("Карантин", "quarantine", "folder-drag-accept-symbolic", pages.QuarantinePage),
+    ("База", "database", "database-symbolic", pages.DatabasePage),
+    ("Журнал", "log", "document-open-recent-symbolic", pages.LogPage),
+    ("Живой монитор", "live", "camera-video-symbolic", pages.LivePage),
+    ("Лента времени", "timeline", "chronometer-symbolic", pages.TimelinePage),
+    ("Паспорт", "passport", "actor-symbolic", pages.PassportPage),
+    ("Анатомия", "anatomy", "system-search-symbolic", pages.AnatomyPage),
+    ("Настройки", "settings", "emblem-system-symbolic", pages.SettingsPage),
+    ("О программе", "about", "help-about-symbolic", pages.AboutPage),
+)
+
+
+class ShavWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, default_width=1100, default_height=700)
+        self.set_title("shav")
+        self.backend = Backend()
+
+        # шапка
+        hb = Gtk.HeaderBar()
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        t = label("shav", cls="title")
+        s = label("сигнатурный антивирус", cls="subtitle")
+        title_box.append(t)
+        title_box.append(s)
+        hb.set_title_widget(title_box)
+        self.set_titlebar(hb)
+
+        # меню
+        menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic")
+        pop = Gtk.Popover()
+        vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        b_refresh = Gtk.Button(label="Обновить всё",
+                               css_classes=["flat"])
+        b_refresh.connect("clicked", lambda _b: self.refresh_all())
+        vb.append(b_refresh)
+        b_theme = Gtk.Button(label="Сменить тему",
+                             css_classes=["flat"])
+        b_theme.connect("clicked", lambda _b: self.toggle_theme())
+        vb.append(b_theme)
+        b_quit = Gtk.Button(label="Выход", css_classes=["flat"])
+        b_quit.connect("clicked", lambda _b: self.close())
+        vb.append(b_quit)
+        pop.set_child(vb)
+        menu_btn.set_popover(pop)
+        hb.pack_end(menu_btn)
+
+        # боковая панель
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.pages = {}
+        for title, name, _icon, cls in APP_ROWS:
+            page = cls(self.backend)
+            self.pages[name] = page
+            self.stack.add_titled(page, name, title)
+
+        self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.listbox.get_style_context().add_class("navigation-sidebar")
+        for _title, name, icon, _cls in APP_ROWS:
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
+                              spacing=10, margin_top=6, margin_bottom=6,
+                              margin_start=12, margin_end=12)
+            row_box.append(Gtk.Image(icon_name=icon, pixel_size=18))
+            row_box.append(label(_title))
+            r = Gtk.ListBoxRow()
+            r.set_child(row_box)
+            r.set_name(name)
+            self.listbox.append(r)
+        self.listbox.connect("row-selected", self._on_row)
+
+        nav = Adw.NavigationSplitView(
+            sidebar_width_fraction=0.22, min_sidebar_width=200,
+            max_sidebar_width=340)
+
+        side_page = Adw.NavigationPage.new(self.listbox, "Разделы")
+        nav.set_sidebar(side_page)
+
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        main_box.append(self.stack)
+        content_page = Adw.NavigationPage.new(main_box, "shav")
+        nav.set_content(content_page)
+
+        self.toast_overlay = Adw.ToastOverlay(child=nav)
+        self.set_content(self.toast_overlay)
+
+        self.listbox.select_row(self.listbox.get_row_at_index(0))
+
+    def _on_row(self, _lb, row):
+        if row is not None:
+            name = row.get_name()
+            self.stack.set_visible_child_name(name)
+            page = self.pages.get(name)
+            if page is not None and hasattr(page, "refresh"):
+                try:
+                    page.refresh()
+                except Exception:
+                    pass
+
+    def toast(self, text):
+        try:
+            t = Adw.Toast.new(text)
+            self.toast_overlay.add_toast(t)
+        except Exception:
+            pass
+
+    def refresh_all(self):
+        for page in self.pages.values():
+            if hasattr(page, "refresh"):
+                try:
+                    page.refresh()
+                except Exception:
+                    pass
+
+    def toggle_theme(self):
+        app = self.get_application()
+        sm = Adw.StyleManager.get_default()
+        sm.set_color_scheme(
+            Adw.ColorScheme.FORCE_LIGHT
+            if sm.is_dark() else Adw.ColorScheme.FORCE_DARK)

@@ -1,4 +1,4 @@
-# shav 6.0 — собственный антивирус
+# shav 6.1 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -15,7 +15,7 @@
 - **Логотип** — пиксельная морда волка в бейдже: `assets/shav-logo.svg`;
   варианты — `assets/brand/` (`wolf-a` графит, `wolf-b` бейдж, `wolf-c`
   ледяной). Ставится в меню и на рабочий стол.
-- **Версии ядер — свои:** связка 6.0, `shav-core-py` 2.2.0, `shav-scan`
+- **Версии ядер — свои:** связка 6.1, `shav-core-py` 2.2.0, `shav-scan`
   0.5.1, `shav-db` 0.5.1. Релиз связки версии ядер не поднимает — только то
   ядро, которое менялось. `shav version` печатает все четыре.
 
@@ -42,16 +42,16 @@ shav net sources | doctor [URL] | update | fetch | build
 shav quarantine list | restore <id> | purge
 shav stats [--json] · conf list|get|set · update-check [--json]
 shav logs path | list | tail | open | clean          журналы запусков
-shav daemon start | status | stop | logs [N]        демон shavd (6.0)
+shav daemon start | status | stop | logs [N]        демон shavd (6.1)
 shav history <sha256|md5>                           паспорт файла (демон)
 shav selftest | doctor [--deep] | tui | gui | forge | engine | version
 ```
 
-## Демон shavd (6.0)
+## Демон shavd (6.1)
 
 `shav daemon start` поднимает фоновый демон `daemon/shavd.py` (unix-socket,
 JSON-протокол, sqlite-история вердиктов). Сканирование идёт через
-**serve-ядро Python** (6.0): демон держит `bin/shav-core-py serve`
+**serve-ядро Python** (6.1): демон держит `bin/shav-core-py serve`
 процессом, повторный скан быстрее первого, drill EICAR < 5 с.
 `shav history <sha256>` показывает паспорт файла (первый/последний раз,
 изменения, доверие), `shav doctor --deep` проверяет демон. Демон опционален:
@@ -99,7 +99,7 @@ conf/shav.conf             настройки (engine_default=py)
 plugins/*.sh               плагины API 2: 62 штуки, события и хелперы
 systemd/                   юниты таймеров скана и обновления базы
 tui/shav_tui.py            TUI (curses, stdlib)
-gui/shav_gui.py            GUI (GTK3/PyGObject, stdlib + gi)
+gui/main.py               GUI (GTK4/libadwaita, 12 страниц, backend + shavd)
 assets/shav-logo.svg       логотип: пиксельный волк в бейдже (варианты — assets/brand/)
 tools/coreforge.py         Конструктор ядер (py/rs/cpp)
 docs/                      документация: разработчику, плагины, структура
@@ -200,7 +200,7 @@ shav db build --src DIR --sign ~/.config/shav/db_sign.key
 `gui_sidebar`. Скриншот-режим для разработки:
 
 ```sh
-GDK_BACKEND=x11 xvfb-run -a python3 gui/shav_gui.py --smoke --shots /tmp/shav-shots
+GDK_BACKEND=x11 xvfb-run -a python3 -m gui.main --smoke
 ```
 
 ## AUR

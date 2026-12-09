@@ -166,18 +166,36 @@ echo "$OUT" | grep -q "SMOKE OK" || { echo "нет SMOKE OK"; echo "$OUT" | tail
 echo "$OUT" | grep "SMOKE OK"
 echo "TUI smoke ok"
 
-echo "== 14. GUI GTK3: окно и восемь экранов"
-if python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' 2>/dev/null \
+echo "== 14. GUI: GTK4 (12 страниц, backend-сокет) или GTK3 legacy (8 экранов)"
+GTK4_OK=0
+if python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null \
+   && command -v xvfb-run >/dev/null 2>&1; then
+  GTK4_OK=1
+  HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x900x24" \
+    python3 -m gui.main --smoke || fail "GUI GTK4 smoke"
+  # ни одна страница не вызывает subprocess напрямую (только backend.py)
+  for f in gui/pages/*.py; do
+    grep -qE '^\s*(import subprocess|from subprocess)' "$f" && fail "GUI: $f зовёт subprocess напрямую"
+  done
+  grep -q 'class DashboardPage' gui/pages/dashboard.py || fail "GUI: нет dashboard"
+  grep -q 'class LivePage' gui/pages/live.py || fail "GUI: нет live"
+  grep -q 'class TimelinePage' gui/pages/timeline.py || fail "GUI: нет timeline"
+  grep -q 'class PassportPage' gui/pages/passport.py || fail "GUI: нет passport"
+  grep -q 'class AnatomyPage' gui/pages/anatomy.py || fail "GUI: нет anatomy"
+  echo "GUI GTK4 smoke ok (backend.py + 12 страниц)"
+fi
+if [ "$GTK4_OK" = 0 ] && python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' 2>/dev/null \
    && command -v xvfb-run >/dev/null 2>&1; then
   mkdir -p "$T/gui-home"
   HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x900x24" \
-    python3 gui/shav_gui.py --smoke --shots "$T/gui" >/dev/null 2>&1 || fail "GUI smoke"
+    python3 gui/legacy/shav_gui.py --smoke --shots "$T/gui" >/dev/null 2>&1 || fail "GUI legacy smoke"
   for s in dashboard scan threats quarantine database log settings about; do
     [ -f "$T/gui/$s.png" ] || fail "GUI: нет скриншота $s.png"
   done
-  echo "GUI smoke ok (8 экранов)"
-else
-  echo "!! GUI-тест пропущен (нет python3-gi/Gtk3 или xvfb-run)"
+  echo "GUI GTK3 legacy smoke ok (8 экранов)"
+fi
+if [ "$GTK4_OK" = 0 ] && ! python3 -c 'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null; then
+  echo "!! GUI-тест пропущен (нет python3-gi/Gtk4+Adw и нет Gtk3)"
 fi
 
 echo "== 15. Регрессии: гонка первого запуска и коллизия карантина"
@@ -494,9 +512,9 @@ echo "== 23. 4.6.0: брендинг, логотип и боковая пане�
 [ -f assets/shav-logo.svg ] || fail "4.6.0: нет assets/shav-logo.svg"
 head -c 200 assets/shav-logo.svg | grep -q '<svg' || fail "4.6.0: логотип не SVG"
 grep -q 'assets/shav-logo.svg' install.sh || fail "4.6.0: install.sh не ставит логотип"
-grep -q 'gui_sidebar' gui/shav_gui.py || fail "4.6.0: GUI не помнит режим панели"
-grep -q 'def _apply_sidebar' gui/shav_gui.py || fail "4.6.0: нет режима панели в GUI"
-grep -q 'def logo_pixbuf' gui/shav_gui.py || fail "4.6.0: нет логотипа в GUI"
+grep -q 'gui_sidebar' gui/legacy/shav_gui.py || fail "4.6.0: GUI не помнит режим панели"
+grep -q 'def _apply_sidebar' gui/legacy/shav_gui.py || fail "4.6.0: нет режима панели в GUI"
+grep -q 'def logo_pixbuf' gui/legacy/shav_gui.py || fail "4.6.0: нет логотипа в GUI"
 python3 - "$PWD" <<'PYEOF23'
 import sys, types
 root = sys.argv[1]

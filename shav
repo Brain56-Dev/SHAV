@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="6.0"
+VERSION="6.1"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -455,11 +455,14 @@ doctor() {
   else
     warn "TUI недоступен (нужен python3 + tui/shav_tui.py)"
   fi
-  if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -f "$APP/gui/shav_gui.py" ] \
+  if command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -f "$APP/gui/main.py" ] \
+     && "${PYTHON:-python3}" -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then
+    ok "GUI: shav gui (GTK4 + libadwaita)"
+  elif command -v "${PYTHON:-python3}" >/dev/null 2>&1 && [ -f "$APP/gui/legacy/shav_gui.py" ] \
      && "${PYTHON:-python3}" -c 'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null; then
-    ok "GUI: shav gui (GTK3)"
+    ok "GUI: shav gui (GTK3 legacy)"
   else
-    warn "GUI недоступен (нужны python3-gi/gir1.2-gtk-3.0 и gui/shav_gui.py)"
+    warn "GUI недоступен (нужны python3-gi, gir1.2-gtk-4.0, libadwaita)"
   fi
   if command -v systemctl >/dev/null 2>&1; then
     if systemctl --user is-enabled shav-scan.timer >/dev/null 2>&1; then
@@ -1329,8 +1332,14 @@ case $cmd in
     exec "${PYTHON:-python3}" "$APP/tui/shav_tui.py" "$@" ;;
   gui)
     command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для GUI"
-    [ -f "$APP/gui/shav_gui.py" ] || die "GUI не установлен ($APP/gui/shav_gui.py)"
-    exec "${PYTHON:-python3}" "$APP/gui/shav_gui.py" "$@" ;;
+    if [ -f "$APP/gui/main.py" ] && "${PYTHON:-python3}" -c \
+        'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then
+      exec "${PYTHON:-python3}" -m gui.main "$@"
+    elif [ -f "$APP/gui/legacy/shav_gui.py" ]; then
+      exec "${PYTHON:-python3}" "$APP/gui/legacy/shav_gui.py" "$@"
+    else
+      die "GUI не установлен (gui/main.py GTK4 или gui/legacy/shav_gui.py GTK3)"
+    fi ;;
 
   help|--help|-h)
     usage; exit 0 ;;
