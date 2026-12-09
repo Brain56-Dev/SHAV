@@ -1,5 +1,29 @@
 # История изменений shav
 
+## 6.0-alpha — 2026-12-09
+
+Первый этап дорожной карты «Обитель»: появляется **демон shavd** — единая
+точка доступа клиентов к истории вердиктов и фоновым операциям.
+
+- **`daemon/shavd.py`** — asyncio-демон на unix-socket
+  (`$XDG_RUNTIME_DIR/shav.sock`, JSON-сообщения `\n`-терминатором):
+  `ping`, `subscribe` (поток событий), `stats`, `events`, `history`,
+  `record`, `scan`, `action`, `shutdown`. Только stdlib.
+- **sqlite-история** `$SHAV_STATE/history.db` (WAL): таблицы `verdicts`,
+  `events`, `file_history`; паспорт файла: первый/последний раз, изменения,
+  доверие. Самостоятельный выход через `--idle` (по умолчанию 1800 с).
+- **CLI**: `shav daemon start|status|stop|logs [N]|rpc <json>`,
+  `shav history <sha256|md5>`, `shav doctor --deep`. Демон опционален:
+  без него CLI/GUI/TUI работают как раньше (subprocess).
+- В alpha `scan` и `action` — тонкие заглушки над существующим CLI
+  (`shav scan --json`); serve-ядра и настоящий undo — этапы 6.0-beta/6.0-rc.
+- Тесты: секция 28 (демон поднимается, rpc ping/stats/history, stop).
+- Документация: `docs/roadmap-6.0.md`, `docs/architecture-6.0.md`,
+  обновлены README/STRUCTURE.
+
+Название релиза: **6.0-alpha (daemon)**. Версии ядер не менялись
+(py 2.1.1, rs 0.5.1, cpp 0.5.1); связка — 6.0-alpha.
+
 ## 4.6.4-signatures — 2026-12-07
 
 Обновление базы сигнатур: вместо демо-набора из 7 записей — полная база из

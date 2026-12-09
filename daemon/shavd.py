@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""daemon/shavd.py — демон shav «Обитель» (6.0-alpha).
+
+Единый демон, через который клиенты (GUI/TUI/CLI/бот) общаются с ядрами.
+Только stdlib: asyncio + sqlite3. Сокет — unix-socket в XDG_RUNTIME_DIR,
+JSON-строки с \n-терминатором.
+
+Протокол (запрос -> ответ):
+  {"cmd":"ping"}                              -> {"ok":true,"version":...}
+  {"cmd":"subscribe"}                         -> поток {"ev":...}, {"ok":true,"subscribed":true}
+  {"cmd":"stats"}                             -> {"ok":true,"stats":{...}}
+  {"cmd":"history","sha256":"..."}            -> {"ok":true,"history":{...}}
+  {"cmd":"events","limit":N}                  -> {"ok":true,"events":[...]}
+  {"cmd":"record","kind":"...","payload":{...}}-> {"ok":true,"id":N}  (лог совместимости)
+  {"cmd":"scan","path":"...","opts":{...}}    -> {"ev":"progress"}... {"ev":"done","report":...}
+  {"cmd":"action","act":"quarantine|trust|undo","id":N} -> {"ok":true}
+  {"cmd":"shutdown"}                          -> {"ok":true,"bye":true}
+
+Запуск: shavd [--db PATH] [--socket PATH] [--idle 1800]
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import signal
+import sqlite3
+import time
+from pathlib import Path
+
+VERSION = "6.0-alpha"
+
+DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS verdicts(
+    id INTEGER PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    ts REAL NOT NULL,
+    path TEXT,
+    engine TEXT,
+    verdict TEXT,
+    score INTEGER,
+    signatures TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_v_sha ON verdicts(sha256);
+CREATE INDEX IF NOT EXISTS ix_v_ts  ON verdicts(ts);
+CREATE TABLE IF NOT EXISTS events(
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    kind TEXT,
+    payload TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_e_kind ON events(kind);
+CREATE TABLE IF NOT EXISTS file_history(
+    sha256 TEXT,
+    first_seen REAL,
+    last_seen REAL,
+    changes INTEGER DEFAULT 0,
+    trust TEXT DEFAULT 'unknown',
+    PRIMARY KEY(sha256)
+);
+"""
+
+
+def now():
+    return time.time()
+
+
+class Shavd:
+    def __init__(self, db_path, socket_path, idle_sec=1800):
+        self.db_path = Path(db_path)
+        self.socket_path = Path(socket_path)
+        self.idle_sec = idle_sec
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+        self.clients = set()          # dict: writer_stream -> set()
+        self.subscriptions = {}       # reader -> {writer}
+        self.last_activity = now()
+        self.stop = False
+
+    # ------------------------------------------------------------- запись
+    def _record_event(self, kind, payload, ts=None):
+        ts = ts or now()
+        cur = self.db.execute(
+            "INSERT INTO events(ts, kind, payload) VALUES(?,?,?)",
+            (ts, kind, json.dumps(payload, ensure_ascii=False)))
+        self.db.commit()
+        ev = {"ev": kind, "ts": ts, "id": cur.lastrowid}
+        if isinstance(payload, dict):
+            ev.update(payload)
+        else:
+            ev["payload"] = payload
+        for writer in list(self.clients):
+            try:
+                self._send(writer, ev)
+            except Exception:
+                self.clients.discard(writer)
+        self.last_activity = now()
+        return ev
+
+    def record_verdict(self, sha256, path, engine, verdict, score=0, signatures=None):
+        ts = now()
+        self.db.execute(
+            "INSERT INTO verdicts(sha256, ts, path, engine, verdict, score, signatures) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (sha256, ts, path, engine, verdict, score,
+             json.dumps(signatures or [], ensure_ascii=False)))
+        self.db.execute(
+            "INSERT INTO file_history(sha256, first_seen, last_seen, changes, trust) "
+            "VALUES(?,?,?,?, COALESCE((SELECT trust FROM file_history WHERE sha256=?), 'unknown')) "
+            "ON CONFLICT(sha256) DO UPDATE SET last_seen=excluded.last_seen",
+            (sha256, ts, ts, 0, sha256))
+        self.db.commit()
+        self._record_event("verdict", {"sha256": sha256, "path": path, "engine": engine,
+                                       "verdict": verdict, "score": score})
+        self.last_activity = now()
+
+    def record_action(self, act, target_id=None):
+        return self._record_event("action", {"act": act, "target": target_id})
+
+    # ------------------------------------------------------------- протокол
+    @staticmethod
+    def _send(writer, obj):
+        data = json.dumps(obj, ensure_ascii=False) + "\n"
+        writer.write(data.encode("utf-8"))
+
+    async def _flush(self, writer):
+        try:
+            await writer.drain()
+        except (ConnectionError, BrokenPipeError):
+            self.clients.discard(writer)
+
+    async def _subscribe(self, reader, writer):
+        self.clients.add(writer)
+        self._send(writer, {"ok": True, "subscribed": True, "version": VERSION})
+
+    def _history(self, sha256):
+        if not sha256 or len(sha256) not in (32, 40, 64):
+            return {"error": "ожидается sha256/md5"}
+        rows = self.db.execute(
+            "SELECT ts, path, engine, verdict, score, signatures FROM verdicts "
+            "WHERE sha256=? ORDER BY ts", (sha256,)).fetchall()
+        fh = self.db.execute(
+            "SELECT first_seen, last_seen, changes, trust FROM file_history "
+            "WHERE sha256=?", (sha256,)).fetchone()
+        return {
+            "sha256": sha256,
+            "verdicts": [dict(r) for r in rows],
+            "first_seen": fh["first_seen"] if fh else None,
+            "last_seen": fh["last_seen"] if fh else None,
+            "changes": fh["changes"] if fh else 0,
+            "trust": fh["trust"] if fh else "unknown",
+        }
+
+    def _stats(self):
+        n_verdicts = self.db.execute("SELECT COUNT(*) FROM verdicts").fetchone()[0]
+        n_events = self.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        n_files = self.db.execute("SELECT COUNT(*) FROM file_history").fetchone()[0]
+        n_threats = self.db.execute(
+            "SELECT COUNT(*) FROM verdicts WHERE verdict='threat'").fetchone()[0]
+        return {"verdicts": n_verdicts, "events": n_events, "files": n_files,
+                "threats": n_threats, "uptime_s": int(now() - self._started)}
+
+    async def _record_q(self, payload):
+        kind = str(payload.get("kind", "log"))[:32]
+        data = {k: v for k, v in payload.get("payload", {}).items()} \
+            if isinstance(payload.get("payload"), dict) else {"text": str(payload.get("payload", ""))}
+        self._record_event(kind, data)
+        return {"ok": True}
+
+    # ------------------------------------------------------------- сканирование
+    async def _scan(self, payload, writer):
+        """Минимальный scan через демон (alpha): по запросу клиента.
+        Для настоящего serve-скана ядром — используется позднее; сейчас
+        поднимаем существующее ядро subprocess и пишем вердикты в базу."""
+        path = str(payload.get("path", ""))
+        if not path:
+            return {"error": "нет path"}
+        opts = payload.get("opts", {}) or {}
+        self._record_event("scan", {"path": path})
+        # alpha: делегируем существующему CLI-сканированию shav
+        # (отдельный процесс). События прогресса идём по мере работы.
+        engine = opts.get("engine", os.environ.get("SHAV_ENGINE", "py"))
+        proc = await asyncio.create_subprocess_exec(
+            "shav", "scan", path, "--json",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            env={**os.environ, "SHAV_ENGINE": engine})
+        out_b = await proc.communicate()
+        report = {}
+        try:
+            report = json.loads(out_b[0].decode("utf-8", "replace"))
+        except Exception:
+            pass
+        threats = report.get("threats", 0)
+        for f in report.get("findings", []):
+            self.record_verdict(f.get("path"), f.get("path"), engine,
+                                "threat" if threats else "clean", f.get("score", 0),
+                                [f.get("name", "")] if f.get("name") else None)
+        self._record_event("done", {"report": report})
+        return {"ok": True, "report": report}
+
+    async def _action(self, payload):
+        act = payload.get("act", "")
+        target = payload.get("id")
+        if act in ("quarantine", "trust", "undo"):
+            self.record_action(act, target)
+            # alpha: реальный undo/карантин выполняются CLI-функциями позднее.
+            return {"ok": True, "act": act, "id": target}
+        return {"error": f"неизвестное действие {act}"}
+
+    # ------------------------------------------------------------- обработчик
+    async def _handle(self, reader, writer):
+        peer = writer.get_extra_info("peername")
+        try:
+            while True:
+                line = await asyncio.wait_for(reader.readline(), timeout=3600)
+                if not line:
+                    break
+                self.last_activity = now()
+                try:
+                    req = json.loads(line.decode("utf-8"))
+                except Exception as e:
+                    self._send(writer, {"error": f"не JSON: {e}"})
+                    continue
+                cmd = req.get("cmd", "")
+                try:
+                    if cmd == "ping":
+                        self._send(writer, {"ok": True, "version": VERSION,
+                                            "pid": os.getpid(), "started": self._started})
+                    elif cmd == "subscribe":
+                        await self._subscribe(reader, writer)
+                    elif cmd == "stats":
+                        self._send(writer, {"ok": True, "stats": self._stats()})
+                    elif cmd == "history":
+                        self._send(writer, {"ok": True, "history": self._history(str(req.get("sha256", "")))})
+                    elif cmd == "events":
+                        limit = max(1, min(int(req.get("limit", 100)), 1000))
+                        rows = self.db.execute(
+                            "SELECT id, ts, kind, payload FROM events ORDER BY id DESC LIMIT ?",
+                            (limit,)).fetchall()
+                        evs = [dict(r) for r in reversed(rows)]
+                        self._send(writer, {"ok": True, "events": evs})
+                    elif cmd == "record":
+                        self._send(writer, {"ok": True, **await self._record_q(req)})
+                    elif cmd == "scan":
+                        self._send(writer, await self._scan(req, writer))
+                    elif cmd == "action":
+                        self._send(writer, await self._action(req))
+                    elif cmd == "shutdown":
+                        self._send(writer, {"ok": True, "bye": True})
+                        await self._flush(writer)
+                        writer.close()
+                        self.stop = True
+                        break
+                    else:
+                        self._send(writer, {"error": f"неизвестная команда: {cmd}"})
+                except Exception as e:
+                    self._send(writer, {"error": f"обработка: {e}"})
+                await self._flush(writer)
+        except (asyncio.TimeoutError, ConnectionError, BrokenPipeError):
+            pass
+        finally:
+            self.clients.discard(writer)
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _idle_watch(self):
+        while not self.stop:
+            await asyncio.sleep(10)
+            if not self.clients and (now() - self.last_activity) > self.idle_sec:
+                self.stop = True
+
+    async def run(self):
+        self._started = now()
+        for old in (signal.SIGTERM, signal.SIGINT):
+            try:
+                asyncio.get_running_loop().add_signal_handler(old, lambda: setattr(self, "stop", True))
+            except NotImplementedError:
+                pass
+        if self.socket_path.exists():
+            self.socket_path.unlink()
+        server = await asyncio.start_unix_server(self._handle, path=str(self.socket_path))
+        try:
+            os.chmod(self.socket_path, 0o700)
+        except OSError:
+            pass
+        asyncio.create_task(self._idle_watch())
+        print(f"shavd {VERSION} · сокет {self.socket_path} · база {self.db_path}", flush=True)
+        while not self.stop:
+            await asyncio.sleep(0.5)
+        server.close()
+        await server.wait_closed()
+        try:
+            self.socket_path.unlink()
+        except OSError:
+            pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description="shav daemon")
+    ap.add_argument("--db", default=str(Path(DEFAULT_STATE) / "history.db"))
+    ap.add_argument("--socket", default=str(Path(DEFAULT_RUNTIME) / "shav.sock"))
+    ap.add_argument("--idle", type=int, default=1800, help="само-выход через N сек простоя")
+    ap.add_argument("--check", action="store_true", help="проверить, жив ли демон")
+    args = ap.parse_args()
+    if args.check:
+        # быстрая проверка наличия сокета (вызывается из shav doctor)
+        print("1" if Path(args.socket).exists() else "0")
+        return 0
+    shavd = Shavd(args.db, args.socket, args.idle)
+    asyncio.run(shavd.run())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

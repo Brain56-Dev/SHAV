@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="4.6.4"
+VERSION="6.0-alpha"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -349,6 +349,9 @@ shav $VERSION — антивирус: скан (Python по умолчанию, 
   shav plugin new <id> | info <id> | on|off <id> | doctor | path  управление плагинами
   shav conf list | get <ключ> | set <ключ=значение>
   shav update-check [--json]                        сверить версию с сервером релизов
+  shav daemon start|status|stop|logs [N]            фоновый демон shavd (unix-socket, JSON)
+  shav history <sha256|md5>                         паспорт файла (вердикты демона)
+  shav doctor --deep                                диагностика + проверка демона
   shav forge — Конструктор: своё ядро (py/rs/cpp, модули)
   shav selftest                                     самопроверка всех ядер
   shav doctor                                       диагностика окружения
@@ -1197,6 +1200,115 @@ if [ "$cmd" = check ]; then sh_check "$@"; exit $?; fi
 if [ "$cmd" = stats ]; then sh_stats "$@"; exit $?; fi
 if [ "$cmd" = conf ]; then sh_conf "$@"; exit $?; fi
 if [ "$cmd" = plugin ]; then sh_plugin "$@"; exit $?; fi
+
+# ----------------------------------------------------------------- daemon 6.0-alpha
+SHAVD_PY="$APP/daemon/shavd.py"
+shavd_socket() {
+  printf '%s\n' "${SHAVD_SOCKET:-$(XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; printf '%s\n' "$XDG_RUNTIME_DIR/shav.sock")}"
+}
+shavd_ping() {
+  _sk=$(shavd_socket)
+  [ -S "$_sk" ] || return 1
+  printf '{"cmd":"ping"}\n' | timeout 2 "${PYTHON:-python3}" - "$_sk" 2>/dev/null <<'PYE' || return 1
+import json, socket, sys
+sk = sys.argv[1]
+try:
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(2)
+    c.connect(sk); c.sendall(b'{"cmd":"ping"}\n')
+    line = c.recv(65536).decode('utf-8', 'replace')
+    resp = json.loads(line.splitlines()[0])
+    c.close()
+    if resp.get('ok'):
+        print("shavd %s · pid %s" % (resp.get('version'), resp.get('pid')))
+        sys.exit(0)
+except Exception as e:
+    sys.stderr.write("shavd недоступен: %s\n" % e)
+sys.exit(1)
+PYE
+}
+
+shavd_rpc() { # <json-запрос> — отправить запрос демону и вывести ответ
+  _sk=$(shavd_socket)
+  [ -S "$_sk" ] || die "демон не запущен — shav daemon start"
+  "${PYTHON:-python3}" - "$_sk" "$1" <<'PYE' || die "демон не ответил"
+import json, socket, sys
+sk, req = sys.argv[1], sys.argv[2]
+try:
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(4)
+    c.connect(sk); c.sendall((req + "\n").encode())
+    buf = b""
+    while True:
+        chunk = c.recv(65536)
+        if not chunk: break
+        buf += chunk
+        if b"\n" in buf: break
+    c.close()
+    text = buf.decode('utf-8', 'replace').strip()
+    resp = json.loads(text.splitlines()[0])
+    print(json.dumps(resp, ensure_ascii=False))
+    sys.exit(0 if resp.get("ok") else 1)
+except Exception as e:
+    sys.stderr.write("shavd недоступен: %s\n" % e)
+    sys.exit(1)
+PYE
+}
+
+cmd_daemon() { # <start|stop|status|logs|rpc> ...
+  _sub=${1:-status}; shift || :
+  _sk=$(shavd_socket)
+  _pidf="$SHAV_STATE/shavd.pid"
+  case $_sub in
+    start)
+      if [ -S "$_sk" ]; then echo "shavd уже работает: $_sk"; return 0; fi
+      mkdir -p "$SHAV_STATE/logs" 2>/dev/null || :
+      if [ ! -x "${PYTHON:-python3}" ] && ! command -v "${PYTHON:-python3}" >/dev/null 2>&1; then
+        die "нужен python3 для shavd"
+      fi
+      nohup "${PYTHON:-python3}" "$SHAVD_PY" \
+          --db "$SHAV_STATE/history.db" --socket "$_sk" --idle "${SHAVD_IDLE:-1800}" \
+          >> "$SHAV_STATE/logs/shavd.log" 2>&1 &
+      _pid=$!
+      echo "$_pid" > "$_pidf"
+      echo "shavd запущен (pid $_pid)" ;;
+    stop)
+      [ -S "$_sk" ] || { echo "shavd не запущен"; return 0; }
+      shavd_rpc '{"cmd":"shutdown"}' >/dev/null 2>&1 || :
+      rm -f "$_pidf"
+      echo "shavd остановлен" ;;
+    status)
+      if [ -S "$_sk" ]; then shavd_ping && echo "сокет: $_sk"; else
+        echo "shavd не запущен (сокета нет: $_sk)"; return 1; fi ;;
+    logs)
+      if [ -f "$SHAV_STATE/logs/shavd.log" ]; then tail -n "${1:-50}" "$SHAV_STATE/logs/shavd.log"; else echo "нет лога shavd"; fi ;;
+    rpc)
+      [ $# -gt 0 ] || die "daemon rpc: нужен JSON-запрос"
+      shavd_rpc "$1" ;;
+    *)
+      die "daemon: start | stop | status | logs [N] | rpc <json>" ;;
+  esac
+}
+
+cmd_history() { # <sha256|md5> — паспорт файла через демон
+  _h=${1:-}
+  [ -n "$_h" ] || die "history: нужен хэш (sha256 или md5)"
+  _json=$(shavd_rpc "$(printf '{"cmd":"history","sha256":"%s"}' "$_h")" 2>/dev/null) || return 1
+  printf '%s\n' "$_json" | "${PYTHON:-python3}" -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+h = d.get("history", {})
+print("sha256: %s" % h.get("sha256"))
+print("впервые: %s   последний раз: %s" % (h.get("first_seen"), h.get("last_seen")))
+print("изменений: %s  доверие: %s" % (h.get("changes"), h.get("trust")))
+vs = h.get("verdicts", [])
+print("вердиктов: %d" % len(vs))
+for v in vs[-10:]:
+    print("  %s %s %s score=%s %s" % (v.get("ts"), v.get("verdict"), v.get("engine"), v.get("score"), v.get("path", "")))
+'
+}
+
 if [ "$cmd" = update-check ]; then sh_update_check "$@"; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = stats ]; then shift; sh_db_stats; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = verify ]; then shift; sh_db_verify; exit $?; fi
@@ -1239,7 +1351,19 @@ case $cmd in
     exit 0 ;;
 
   doctor)
+    if [ "${1:-}" = --deep ]; then
+      doctor; echo; echo "--- демон shavd:"
+      if [ -S "$(shavd_socket)" ]; then shavd_ping || echo "  (сокет есть, но демон не отвечает)"; else echo "  shavd не запущен — shav daemon start"; fi
+      echo "--- протокол: ping/subscribe/stats/history/scan/action"
+      exit 0
+    fi
     doctor; exit 0 ;;
+
+  daemon)
+    cmd_daemon "$@"; exit $? ;;
+
+  history)
+    cmd_history "$@"; exit $? ;;
 
   selftest)
     _fail=0

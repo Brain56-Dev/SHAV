@@ -1,4 +1,4 @@
-# shav 4.5.0 — собственный антивирус
+# shav 6.0-alpha — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и лёгкий GTK3 GUI. Пускач `shav` не зависит от ядра и
@@ -42,8 +42,18 @@ shav net sources | doctor [URL] | update | fetch | build
 shav quarantine list | restore <id> | purge
 shav stats [--json] · conf list|get|set · update-check [--json]
 shav logs path | list | tail | open | clean          журналы запусков
-shav selftest | doctor | tui | gui | forge | engine | version
+shav daemon start | status | stop | logs [N]        демон shavd (6.0-alpha)
+shav history <sha256|md5>                           паспорт файла (демон)
+shav selftest | doctor [--deep] | tui | gui | forge | engine | version
 ```
+
+## Демон shavd (6.0-alpha)
+
+`shav daemon start` поднимает фоновый демон `daemon/shavd.py` (unix-socket,
+JSON-протокол, sqlite-история вердиктов). `shav history <sha256>` показывает
+паспорт файла (первый/последний раз, изменения, доверие), `shav doctor --deep`
+проверяет демон. Демон опционален: без него всё работает как раньше.
+Подробности — `docs/architecture-6.0.md` и `docs/roadmap-6.0.md`.
 
 ## Журналы запусков
 Каждый запуск пишет `logs/ДДММГГГГ-runN.log` (дата и номер запуска за день):
