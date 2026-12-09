@@ -185,14 +185,17 @@ class Shavd:
 
     # ------------------------------------------------------------- сканирование
     async def _warmup(self):
-        """Прогрев serve-процесса при старте демона (не блокирует приём)."""
+        """Прогрев serve-процесса при старте демона (не блокирует приём):
+        _serve() создаст ядро и дождётся загрузки базы; ready встанет после."""
         try:
-            await asyncio.wait_for(self._serve(), 30)
+            await asyncio.wait_for(self._serve(), 60)
         except Exception:
             pass
 
     async def _serve(self):
-        """Поднять serve-процесс py-ядра, если его ещё нет."""
+        """Поднять serve-процесс py-ядра, если его ещё нет. Процесс считается
+        готовым (self._serve_ready) только после успешного пробного scan —
+        база в serve-процессе загружена."""
         if self._serve_proc is not None and self._serve_proc.returncode is None:
             await self._serve_ready.wait()
             return self._serve_proc
@@ -216,8 +219,22 @@ class Shavd:
         self._serve_ready = asyncio.Event()
         self._serve_db = dbfile
         self._serve_cache = cache
-        # маленькая пауза, чтобы serve-процесс приступил к чтению stdin
-        await asyncio.sleep(0.1)
+        # пробный scan пустого пути: ядро загружает базу (4-5с на 2589 сиг.)
+        # и лишь потом готова принимать клиентов (drill EICAR < 5с)
+        import tempfile as _tf
+        import shutil as _sh
+        _empty = _tf.mkdtemp(prefix="shavd-warmup-")
+        try:
+            req = {"cmd": "scan", "path": _empty, "db": dbfile or "",
+                   "opts": dict({"cache": cache} if cache else {})}
+            proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+            await asyncio.wait_for(proc.stdin.drain(), 5)
+            await asyncio.wait_for(proc.stdout.readline(), 60)
+        except Exception:
+            pass
+        finally:
+            _sh.rmtree(_empty, ignore_errors=True)
+        await asyncio.sleep(0.05)
         self._serve_ready.set()
         return proc
 
@@ -459,10 +476,12 @@ class Shavd:
         except OSError:
             pass
         asyncio.create_task(self._idle_watch())
-        # прогрев: поднять serve-ядро заранее, чтобы первый клиентский
-        # scan был быстрым (drill EICAR < 5с)
-        if os.environ.get("SHAVD_WARMUP", "1") != "0":
-            asyncio.create_task(self._warmup())
+        # стартовый прогрев: дождаться готовности serve-ядра (база загружена)
+        # ДО открытия сокета — первый клиентский scan быстрый (drill < 5с)
+        try:
+            await asyncio.wait_for(self._warmup(), 120)
+        except Exception:
+            pass
         print(f"shavd {VERSION} · сокет {self.socket_path} · база {self.db_path}", flush=True)
         while not self.stop:
             await asyncio.sleep(0.5)
