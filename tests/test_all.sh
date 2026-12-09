@@ -529,9 +529,9 @@ echo "   логотип SVG, install.sh, режимы панели GUI/TUI, ик
 
 
 echo "== 24. 4.6.1: версии ядер независимы от версии связки"
-HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\)".*/\1/p' shav | head -1)
+HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\(-alpha\|-beta\|-rc\)\{0,1\}\)".*/\1/p' shav | head -1)
 [ -n "$HV" ] || fail "4.6.1: не нашёл VERSION связки в shav"
-case $HV in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
+case $HV in [0-9]*.[0-9]*.[0-9]*) HVN=$HV ;; [0-9]*.[0-9]*-*) HVN=$HV ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
 ./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
 grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
 grep -q 'ядро py:.*shav-core-py 2.1.1' "$T/ver24" || fail "4.6.1: py-ядро не 2.1.1"
@@ -598,5 +598,28 @@ P27="$T/p27"; mkdir -p "$P27/db"; cp db/signatures.db "$P27/db/signatures.db"
 env SHAV_DB="$P27/db" ./shav db verify > /dev/null 2> "$T/v27.err" || fail "4.6.4: db verify упал"
 [ -s "$T/v27.err" ] && fail "4.6.4: db verify пишет в stderr"
 echo "   база: $CNT записей, EICAR на месте, verify чист — ок"
+
+
+echo "== 28. 6.0-alpha: демон shavd (unix-socket, JSON, sqlite history)"
+# shav daemon status без демона — rc=1
+if ./shav daemon status >/dev/null 2>&1; then
+  fail "6.0-alpha: daemon status без демона должен падать (rc=1)"
+fi
+# старт через CLI, ping через протокол
+./shav daemon start || fail "6.0-alpha: daemon start"
+sleep 1
+./shav daemon status > "$T/d28.status" || fail "6.0-alpha: daemon status после старта"
+grep -q 'shavd 6.0-alpha' "$T/d28.status" || fail "6.0-alpha: в статусе нет версии shavd"
+# rpc ping/subscribe/stats/history
+./shav daemon rpc '{"cmd":"ping"}' | grep -q '"ok": true' || fail "6.0-alpha: ping через демон"
+./shav daemon rpc '{"cmd":"stats"}' | grep -q '"stats"' || fail "6.0-alpha: stats через демон"
+./shav daemon rpc '{"cmd":"history","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}' | grep -q '"history"' || fail "6.0-alpha: history через демон"
+# shav history — человекочитаемый вывод
+./shav history 0000000000000000000000000000000000000000000000000000000000000000 > "$T/d28.hist" || fail "6.0-alpha: shav history"
+grep -q 'sha256:' "$T/d28.hist" || fail "6.0-alpha: shav history не напечатал sha256"
+# stop
+./shav daemon stop || fail "6.0-alpha: daemon stop"
+[ ! -f "$SHAV_STATE/shavd.pid" ] || fail "6.0-alpha: pid-файл остался после stop"
+echo "   daemon start/status/rpc/history/stop — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

@@ -1,8 +1,10 @@
-# Структура проекта shav (4.6.4)
+# Структура проекта shav (6.0-alpha)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
 базу, sh связывает всё вместе.** Интерфейсы — TUI (curses) и GUI (GTK3).
+С 6.0-alpha появляется **демон shavd** — единая точка доступа клиентов к
+истории вердиктов и фоновым операциям (unix-socket, JSON-протокол).
 
 ```
 shav/
@@ -24,6 +26,8 @@ shav/
 ├── gui/shav_gui.py       GTK3 GUI (PyGObject; вызывает CLI shav)
 ├── tools/coreforge.py    Конструктор ядер (py/rs/cpp, 13 модулей)
 ├── plugins/              плагины API 2: 62 штуки, shav_on + shav_detect
+├── daemon/shavd.py        демон 6.0-alpha: unix-socket, JSON, sqlite history
+│                         (verdicts/events/file_history), подписка, idle-exit
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
 ├── assets/               логотип: shav-logo.svg (волк), brand/ — варианты и PNG
 ├── logs/                 журналы запусков ДДММГГГГ-runN.log (создаётся при работе)
@@ -54,6 +58,21 @@ regex не ломал поля.
 
 **shav (POSIX sh)** — связка: CLI, отчёты, карантин, плагины, уведомления.
 Сеть с 2.7.0 не держит — делегирует Python-ядру.
+
+## Демон shavd (6.0-alpha)
+
+**daemon/shavd.py** — фоновый демон на asyncio (только stdlib):
+- unix-socket `$XDG_RUNTIME_DIR/shav.sock` (по умолчанию `/run/user/<uid>`,
+  права 0700), JSON-сообщения по одной строке `\n`-терминатором;
+- команды: `ping`, `subscribe` (поток событий), `stats`, `events`,
+  `history <sha256>` (паспорт файла), `record`, `scan`, `action`, `shutdown`;
+- sqlite-история `$SHAV_STATE/history.db` (WAL): таблицы `verdicts`,
+  `events`, `file_history`;
+- самовыход через `--idle` секунд бездействия (по умолчанию 1800).
+
+Управление из CLI: `shav daemon start|status|stop|logs [N]|rpc <json>`,
+паспорт файла: `shav history <sha256|md5>`, диагностика: `shav doctor --deep`.
+Демон опционален: без него CLI/GUI/TUI работают как раньше (subprocess).
 
 ## Версии: связка и ядра
 
