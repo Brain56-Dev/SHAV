@@ -703,4 +703,92 @@ PYEOF30
 SHAV_DB="$T/p30-db" SHAV_STATE="$T/p30-state" ./shav daemon stop >/dev/null 2>&1 || true
 echo "   drill EICAR < 5с, история вердиктов пишется — ок"
 
+
+echo "== 31. 6.0-rc: undo карантина 20/20 через демон"
+P31="$T/p31"; mkdir -p "$P31"
+mkdir -p "$T/p31-db" "$T/p31-state"
+cp db/signatures.db "$T/p31-db/signatures.db"
+python3 - "$P31" <<'PYEOF31A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+for i in range(1, 21):
+    (p / ("f%d.txt" % i)).write_bytes(
+        b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+PYEOF31A
+SHAV_DB="$T/p31-db" SHAV_STATE="$T/p31-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0-rc: daemon start"
+sleep 1
+SHAV_DB="$T/p31-db" SHAV_STATE="$T/p31-state" PATH="$PWD/bin:$PATH" python3 - "$P31" <<'PYEOF31' || fail "6.0-rc: undo 20/20"
+import glob, json, os, subprocess, sys
+path = sys.argv[1]
+env = dict(os.environ)
+def rpc(req):
+    r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
+                       capture_output=True, text=True, env=env, cwd=".")
+    lines = (r.stdout or "").strip().splitlines()
+    return json.loads(lines[-1]) if lines else {}
+for i in range(1, 21):
+    r = rpc({"cmd": "action", "act": "quarantine", "path": "%s/f%d.txt" % (path, i)})
+    if not r.get("ok"):
+        sys.exit("quarantine %d: %r" % (i, r))
+mfile = os.path.join(env["SHAV_STATE"], "quarantine", "manifest.db")
+qids = [ln.split("|")[0] for ln in open(mfile) if ln.strip()]
+if len(qids) < 20:
+    sys.exit("в карантине %d, ждём 20" % len(qids))
+restored = sum(1 for qid in qids
+               if rpc({"cmd": "action", "act": "undo", "id": qid}).get("restored"))
+if restored < 20:
+    sys.exit("undo вернул %d/20" % restored)
+if len(glob.glob(path + "/f*.txt")) < 20:
+    sys.exit("файлы не вернулись после undo")
+print("   карантин 20, undo вернул %d/20, файлы на месте — ок" % restored)
+PYEOF31
+SHAV_DB="$T/p31-db" SHAV_STATE="$T/p31-state" ./shav daemon stop >/dev/null 2>&1 || true
+echo "   undo 20/20 — ок"
+
+
+echo "== 32. 6.0-rc: trust через демон, паритет py/rs на EICAR"
+P32="$T/p32"; mkdir -p "$P32"
+mkdir -p "$T/p32-db" "$T/p32-state"
+cp db/signatures.db "$T/p32-db/signatures.db"
+python3 - "$P32" <<'PYEOF32A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+(p / "eicar.txt").write_bytes(
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+PYEOF32A
+HASH=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f
+SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0-rc: daemon start"
+sleep 1
+SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" python3 - "$P32" "$HASH" <<'PYEOF32' || fail "6.0-rc: trust/паритет"
+import json, os, subprocess, sys
+path, want = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+def rpc(req):
+    r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
+                       capture_output=True, text=True, env=env, cwd=".")
+    lines = (r.stdout or "").strip().splitlines()
+    return json.loads(lines[-1]) if lines else {}
+# trust
+r = rpc({"cmd": "action", "act": "trust", "sha256": want})
+if r.get("trust") != "trusted":
+    sys.exit("trust не установлен: %r" % r)
+h = rpc({"cmd": "history", "sha256": want})
+if (h.get("history") or {}).get("trust") != "trusted":
+    sys.exit("история не хранит trusted: %r" % h)
+# undo хэша сбрасывает
+r = rpc({"cmd": "action", "act": "undo", "sha256": want})
+h2 = rpc({"cmd": "history", "sha256": want})
+if (h2.get("history") or {}).get("trust") != "unknown":
+    sys.exit("undo не сбросил trust: %r" % h2)
+# паритет py/rs: оба ядра находят EICAR
+for eng in ("py", "rs"):
+    r = rpc({"cmd": "scan", "path": path, "opts": {"engine": eng}})
+    names = [f.get("name", "") for f in (r.get("report") or {}).get("findings", [])]
+    if "EICAR-Test-File" not in names:
+        sys.exit("engine=%s не нашёл EICAR: %r" % (eng, names))
+print("   trust->trusted, undo->unknown, py и rs находят EICAR — ок")
+PYEOF32
+SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" ./shav daemon stop >/dev/null 2>&1 || true
+echo "   trust/паритет py-rs — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
