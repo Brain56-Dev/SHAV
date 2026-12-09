@@ -1,4 +1,4 @@
-# Структура проекта shav (6.0)
+# Структура проекта shav (6.1)
 
 shav — сигнатурный антивирус для Linux. Ядра разделены по ролям: **Python
 сканирует по умолчанию и держит сеть, Rust сканирует быстро, C++ обслуживает
@@ -24,10 +24,14 @@ shav/
 ├── core-rs/src/main.rs   ядро Rust → bin/shav-scan (быстрый скан)
 ├── core-cpp/core.cpp     ядро базы C++17 → bin/shav-db
 ├── tui/shav_tui.py       русский TUI (curses, только stdlib)
-├── gui/shav_gui.py       GTK3 GUI (PyGObject; вызывает CLI shav)
+├── gui/                    GUI GTK4 + libadwaita: main.py (Application),
+│                         window.py (NavigationSplitView + Stack), backend.py
+│                         (единственный сокет/subprocess), widgets.py
+│                         (ColumnView-фабрика), styles.py, pages/ (12 страниц);
+│                         legacy/shav_gui.py — старый GTK3-интерфейс
 ├── tools/coreforge.py    Конструктор ядер (py/rs/cpp, 13 модулей)
 ├── plugins/              плагины API 2: 62 штуки, shav_on + shav_detect
-├── daemon/shavd.py        демон 6.0: unix-socket, JSON, sqlite history,
+├── daemon/shavd.py        демон 6.1: unix-socket, JSON, sqlite history,
 │                         serve-ядро py (повторный скан ≥2×), actions
 │                         (verdicts/events/file_history), подписка, idle-exit
 ├── db/ conf/ systemd/    база, конфиг, таймеры скана и обновлений
@@ -61,7 +65,7 @@ regex не ломал поля.
 **shav (POSIX sh)** — связка: CLI, отчёты, карантин, плагины, уведомления.
 Сеть с 2.7.0 не держит — делегирует Python-ядру.
 
-## Демон shavd (6.0)
+## Демон shavd (6.1)
 
 **daemon/shavd.py** — фоновый демон на asyncio (только stdlib):
 - unix-socket `$XDG_RUNTIME_DIR/shav.sock` (по умолчанию `/run/user/<uid>`,
@@ -102,14 +106,18 @@ regex не ломал поля.
   `^K`, живой скан, экспорт CSV/JSON/TXT/MD. Боковая панель с логотипом,
   `F2` — только значки или значки с названиями (`tui_rail`). Запуск
   `shav-tui` / `shav tui`.
-- **GUI** `gui/shav_gui.py` — GTK3 + PyGObject, 8 экранов: Сводка, Скан,
-  Угрозы, Карантин, База, Журнал, Настройки, О программе. Светлая тема, карточки,
-  таблицы с поиском, подтверждения опасных действий. Бэкенд — только CLI
-  `shav`, своей логики скана/карантина нет. Запуск `shav-gui` / `shav gui`;
-  зависимости: `python-gobject`, `gtk3` (Debian: `python3-gi`,
-  `gir1.2-gtk-3.0`). Боковая панель с логотипом сворачивается (`Ctrl+B`):
-  «иконки и названия» ↔ «только иконки» (`gui_sidebar`). Скриншот-режим:
-  `--smoke --shots DIR` под Xvfb с `GDK_BACKEND=x11`.
+- **GUI** `gui/` — GTK4 + libadwaita (PyGObject), 12 страниц: Сводка, Скан,
+  Угрозы, Карантин, База, Журнал, Живой монитор, Лента времени, Паспорт,
+  Анатомия, Настройки, О программе. Структура по файлам: `main.py`
+  (Application), `window.py` (Adw.NavigationSplitView + Stack), `backend.py`
+  (единственный доступ к бэкенду: shavd-socket с fallback на subprocess),
+  `widgets.py` (фабрика ColumnView), `protocol.py`, `styles.py`, `pages/*.py`
+  (один файл = один экран = один класс с `refresh()`). Ни одна страница не
+  вызывает subprocess напрямую. Запуск `shav-gui` / `shav gui`; зависимости:
+  `python3-gi`, `gir1.2-gtk-4.0`, `libadwaita` (Debian: `gir1.2-adw-1`).
+  Старый GTK3-интерфейс сохранён в `gui/legacy/shav_gui.py` (fallback).
+  Smoke: `python3 -m gui.main --smoke` под Xvfb.
+- **TUI** (см. выше).
 
 ## Потоки данных
 

@@ -1,5 +1,31 @@
 # История изменений shav
 
+## 6.1 — 2026-12-09
+
+Полноценный GUI на GTK4 + libadwaita (переход с GTK3), по пункту 5
+«Обители». Новый GUI разбит по файлам и подключён через shavd-протокол.
+
+- **gui/** — новая структура:
+  - `main.py` — Adw.Application, тёмная тема по умолчанию;
+  - `window.py` — Adw.NavigationSplitView + Gtk.Stack, реестр страниц;
+  - `backend.py` — **единственное** место связи: unix-socket shavd
+    (JSON) с fallback на CLI-вызов; кэш stats (~500 мс);
+  - `protocol.py` — dataclass (Event, Verdict, FileHistory, Stats);
+  - `widgets.py` — фабрика ColumnView (gio.ListStore), sev_badge, card,
+    logo_texture;
+  - `styles.py` — CSS доводка поверх libadwaita;
+  - `pages/` — 12 страниц: dashboard, scan, threats, quarantine,
+    database, log, live (камера наблюдения), timeline (лента времени),
+    passport (паспорт файла), anatomy (анатомия находки), settings, about.
+- **Ни одна страница не вызывает subprocess напрямую** — только `backend.py`
+  (проверяется тест-грепом в CI).
+- **gui/legacy/shav_gui.py** — старый GTK3-интерфейс сохранён как fallback.
+- `shav gui` предпочитает GTK4, при отсутствии — GTK3 legacy.
+- Зависимости: `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`.
+
+Название релиза: **6.1 (GUI GTK4)**. Ядра не менялись
+(py 2.2.0, rs 0.5.1, cpp 0.5.1); связка — 6.1.
+
 ## 6.0 — 2026-12-09
 
 Стабилизация «Обители»: демон shavd проходит метрики приёмки.

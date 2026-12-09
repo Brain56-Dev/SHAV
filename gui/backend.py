@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+# gui/backend.py — ЕДИНСТВЕННОЕ место связи GUI с бэкендом (6.1).
+# Все страницы получают данные только через Backend.
+# Связь: unix-socket shavd (JSON-протокол); при отсутствии демона — fallback subprocess.
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+from pathlib import Path
+
+from gi.repository import GLib
+
+HOME = Path(os.path.expanduser("~"))
+
+
+def _path_env(name: str, default: str) -> Path:
+    return Path(os.environ.get(name) or default).expanduser()
+
+
+CONF = _path_env("SHAV_CONF", "~/.config/shav/shav.conf")
+DB_DIR = _path_env("SHAV_DB", "~/.local/share/shav/db")
+DB_FILE = DB_DIR / "signatures.db"
+STATE = _path_env("SHAV_STATE", "~/.local/state/shav")
+LOGFILE = STATE / "logs" / "scan.jsonl"
+
+
+def find_shav() -> str:
+    env = os.environ.get("SHAV_BIN")
+    if env and os.access(env, os.X_OK):
+        return env
+    local = Path(__file__).resolve().parent.parent / "shav"
+    if os.access(str(local), os.X_OK):
+        return str(local)
+    return shutil.which("shav") or "shav"
+
+
+def shavd_socket() -> str:
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%s" % os.getuid()
+    return os.path.join(runtime, "shav.sock")
+
+
+class Backend:
+    """Единый доступ GUI к данным.
+
+    Методы кэшируют ответ демона на ~500 мс, чтобы страницы
+    (дашборд и камера) не дёргали сокет каждую миллисекунду.
+    """
+
+    def __init__(self):
+        self._cache = {}
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------ протокол
+    def _rpc(self, req, timeout=10):
+        sk = shavd_socket()
+        if not os.path.exists(sk):
+            raise ConnectionError("shavd сокета нет")
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(timeout)
+        try:
+            c.connect(sk)
+            c.sendall((json.dumps(req) + "\n").encode("utf-8"))
+            buf = b""
+            while True:
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                if b"\n" in buf:
+                    break
+            line = buf.decode("utf-8", "replace").strip().splitlines()[0]
+            return json.loads(line)
+        finally:
+            c.close()
+
+    def _cli(self, args, timeout=180):
+        try:
+            p = subprocess.run([find_shav()] + list(args), capture_output=True,
+                               text=True, timeout=timeout)
+            return p.returncode, p.stdout or "", p.stderr or ""
+        except FileNotFoundError:
+            return 2, "", "shav не найден"
+        except subprocess.TimeoutExpired:
+            return 2, "", "таймаут"
+
+    def _call(self, proto_f, cli_args, timeout=180):
+        """Сначала демон, при недоступности — CLI."""
+        try:
+            return ("proto", self._rpc(proto_f(), timeout=5))
+        except Exception:
+            return ("cli", self._cli(cli_args, timeout))
+
+    # ------------------------------------------------------------ публичное API
+    def daemon_running(self) -> bool:
+        try:
+            return bool(self._rpc({"cmd": "ping"}, timeout=2).get("ok"))
+        except Exception:
+            return False
+
+    def stats(self):
+        with self._lock:
+            now = GLib.get_monotonic_time() // 1000
+            cached = self._cache.get("stats")
+            if cached and now - cached[0] < 500:
+                return cached[1]
+        resp = {}
+        try:
+            resp = self._rpc({"cmd": "stats"}, timeout=5) or {}
+        except Exception:
+            rc, out, err = self._cli(["stats"])
+            resp = {"ok": True, "stats": self._parse_cli_stats(out)}
+        with self._lock:
+            self._cache["stats"] = (now, resp)
+        return resp
+
+    @staticmethod
+    def _parse_cli_stats(out):
+        d = {}
+        for line in out.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                d[k.strip().lower().replace(" ", "_")] = v.strip()
+        return d
+
+    def events(self, limit=200):
+        kind, data = self._call(lambda: {"cmd": "events", "limit": limit},
+                                ["daemon", "rpc",
+                                 json.dumps({"cmd": "events", "limit": limit})])
+        if kind == "proto":
+            return (data.get("events") or [])[::-1]
+        return []
+
+    def history(self, sha256):
+        kind, data = self._call(lambda: {"cmd": "history", "sha256": sha256},
+                                ["history", sha256])
+        return data.get("history") if kind == "proto" else {}
+
+    def scan(self, path, engine="py", cb=None):
+        """Скан через демон (serve) или CLI. Результат — в callback(rc, report_dict)."""
+        def job():
+            try:
+                resp = self._rpc({"cmd": "scan", "path": path,
+                                  "opts": {"engine": engine}}, timeout=600)
+                GLib.idle_add(cb, 0, resp)
+            except Exception:
+                rc, out, err = self._cli(["scan", path, "--json"], timeout=600)
+                report = {}
+                try:
+                    report = json.loads(out)
+                except Exception:
+                    pass
+                GLib.idle_add(cb, rc, report)
+        threading.Thread(target=job, daemon=True).start()
+
+    def action(self, act, target):
+        kind, data = self._call(lambda: {"cmd": "action", "act": act, "id": target},
+                                ["quarantine", "restore", str(target)])
+        return data
+
+    def quarantine_list(self):
+        rc, out, err = self._cli(["quarantine", "list"])
+        rows = []
+        for line in out.splitlines():
+            if line.startswith("QITEM\t"):
+                parts = line.split("\t")
+                if len(parts) >= 4:
+                    rows.append({"id": parts[1], "orig": parts[2],
+                                 "sig": parts[3],
+                                 "when": parts[4] if len(parts) > 4 else ""})
+        return rows
+
+    def quarantine_restore(self, qid, cb=None):
+        def job():
+            rc, out, err = self._cli(["quarantine", "restore", str(qid)])
+            if cb:
+                GLib.idle_add(cb, rc, out, err)
+        threading.Thread(target=job, daemon=True).start()
+
+    def quarantine_purge(self, cb=None):
+        def job():
+            rc, out, err = self._cli(["quarantine", "purge"])
+            if cb:
+                GLib.idle_add(cb, rc, out, err)
+        threading.Thread(target=job, daemon=True).start()
+
+    def db_export(self):
+        rc, out, err = self._cli(["db", "export-text"])
+        rows = []
+        for line in out.splitlines():
+            if line.startswith(("H|", "M|", "R|", "F|", "B|")):
+                parts = line.split("|")
+                if len(parts) >= 3:
+                    rows.append({"kind": parts[0], "value": parts[1],
+                                 "name": parts[2]})
+        return rows
+
+    def conf_list(self):
+        rc, out, err = self._cli(["conf", "list"])
+        d = {}
+        for line in out.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                d[k.strip()] = v.strip()
+        return d
+
+    def conf_set(self, key, value):
+        return self._cli(["conf", "set", "%s=%s" % (key, value)])
+
+    def log_lines(self, limit=400):
+        try:
+            if LOGFILE.exists():
+                with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+                    return f.readlines()[-limit:]
+            logs = sorted(STATE.joinpath("logs").glob("*.jsonl"))
+            if logs:
+                with open(logs[-1], encoding="utf-8", errors="replace") as f:
+                    return f.readlines()[-limit:]
+        except Exception:
+            pass
+        return []
+
+    def version(self):
+        rc, out, err = self._cli(["version"])
+        return out.strip()
+
+    def daemon_start(self):
+        return self._cli(["daemon", "start"])
+
+    def daemon_stop(self):
+        try:
+            return ("proto", self._rpc({"cmd": "shutdown"}, timeout=5))
+        except Exception:
+            return ("cli", self._cli(["daemon", "stop"]))
