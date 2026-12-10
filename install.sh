@@ -79,7 +79,7 @@ if [ "$UNINSTALL" = 1 ]; then
   done <<EOF
 $PLAN
 EOF
-  if [ ! -d "$APP" ]; then rm -rf -- "$APP"; fi
+  # предыдущая строка удаляет и $APP по инвентарю
   # ярлык и иконка GUI
   _xd=${XDG_DATA_HOME:-$HOME/.local/share}
   if [ "$MODE" = system ]; then _dd=$PREFIX/share/applications; _id=$PREFIX/share/icons/hicolor/scalable/apps
@@ -94,6 +94,21 @@ EOF
     rm -rf "$HOME/.config/shav" "$HOME/.local/share/shav" "$HOME/.local/state/shav"
     echo "пользовательские данные тоже удалены"
   fi
+  exit 0
+fi
+
+# #107: --dry-run для установки: показываем план и ничего не пишем
+if [ "$DRYRUN" = 1 ]; then
+  echo "Установка (dry-run) в $PREFIX:"
+  printf '  %s\n' "$BIN/shav" "$BIN/shav-tui" "$BIN/shav-gui" "$APP"
+  echo "  конфиг: $HOME/.config/shav/shav.conf (существующий не перезаписывается)"
+  echo "  база:   $HOME/.local/share/shav/db/signatures.db"
+  if command -v systemctl >/dev/null 2>&1; then
+    echo "  systemd-user: $SDIR/shav-scan.{service,timer}, shav-dbupdate.{service,timer}"
+  fi
+  [ "$WITH_TIMER" = 1 ] && echo "  таймер shav-scan будет включён"
+  [ -n "$DCORE" ] && echo "  ядро по умолчанию: $DCORE"
+  echo "Ничего не изменено."
   exit 0
 fi
 
