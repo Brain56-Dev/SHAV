@@ -63,11 +63,6 @@ if [ ! -f "$DBFILE" ]; then
     if [ -r "$seed" ]; then cp -n -- "$seed" "$DBFILE" 2>/dev/null || :; break; fi
   done
 fi
-if [ ! -f "$DBFILE" ]; then
-  for seed in "$APP/db/signatures.db" "$DIR/../share/shav/db/signatures.db"; do
-    if [ -r "$seed" ]; then cp -n -- "$seed" "$DBFILE" 2>/dev/null || :; break; fi
-  done
-fi
 
 py_core() {
   command -v "${PYTHON:-python3}" >/dev/null 2>&1 || return 1
@@ -211,7 +206,8 @@ runlog_prune() { # <сколько оставить> — старые запус
   case $_keep in ''|*[!0-9]*) _keep=50 ;; esac
   [ -d "${SHAV_LOGDIR:-}" ] || return 0
   _pi=0
-  for _pf in $(ls -1t "$SHAV_LOGDIR"/*-run*.log 2>/dev/null || :); do
+  # #106: while read вместо for $(ls ...): пути с пробелами не разваливаются
+  ls -1t -- "$SHAV_LOGDIR"/*-run*.log 2>/dev/null | while IFS= read -r _pf; do
     _pi=$((_pi + 1))
     if [ "$_pi" -gt "$_keep" ] && [ "$_pf" != "${SHAV_RUNLOG:-}" ]; then
       rm -f -- "$_pf" 2>/dev/null || :
@@ -283,14 +279,15 @@ logs_cmd() { # path | list [N] | tail [N] [файл] | open [файл] | clean [
       _lim=${1:-20}
       case $_lim in ''|*[!0-9]*) _lim=20 ;; esac
       if [ ! -d "$_ldir" ]; then echo "журналов пока нет: $_ldir"; return 0; fi
-      _li=0
-      for _lf in $(ls -1t "$_ldir"/*-run*.log 2>/dev/null || :); do
-        _li=$((_li + 1))
-        if [ "$_li" -gt "$_lim" ]; then break; fi
+      # #106: while read вместо for $(ls ...) — пробелы в путях безопасны
+      if [ -z "$(ls -1 -- "$_ldir"/*-run*.log 2>/dev/null)" ]; then
+        echo "журналов пока нет: $_ldir"; return 0
+      fi
+      ls -1t -- "$_ldir"/*-run*.log 2>/dev/null | head -n "$_lim" |
+      while IFS= read -r _lf; do
         _lsz=$(wc -c < "$_lf" 2>/dev/null | tr -d ' ')
         printf '%8s  %s\n' "${_lsz:-?}" "${_lf##*/}"
-      done
-      if [ "$_li" = 0 ]; then echo "журналов пока нет: $_ldir"; fi ;;
+      done ;;
     tail|show)
       _ln=${1:-40}
       case $_ln in ''|*[!0-9]*) _ln=40 ;; esac
@@ -333,41 +330,46 @@ logs_cmd() { # path | list [N] | tail [N] [файл] | open [файл] | clean [
 }
 
 usage() {
+  # #108: фактическое ядро по умолчанию, а не зашитое «Python»
+  _def=$(conf_get engine_default py)
   cat <<USAGE
-shav $VERSION — антивирус: скан (Python по умолчанию, Rust быстрый) + база (C++) + сеть (Python) + sh-связка
+shav $VERSION — антивирус: скан (ядро: $_def; py — с эвристиками и сетью, rs — быстрый) + база (C++) + sh-связка
 
   shav scan <путь>... [--quarantine] [--progress]   сканировать (можно несколько путей)
   shav scan <путь> --json [--fail-on SEV]           отчёт JSON, код 3 при находке >= SEV
-  shav check <файл>                                 проверить один файл
+  shav check <файл> [--json]                        проверить один файл
+  shav diff-reports <OLD.json> <NEW.json>           сравнить два JSON-отчёта скана
+  shav bug-report [файл]                            локальный диагностический отчёт
   shav db info | add-hash | add-sig | add-name | update [--delta] | verify | rollback | stats
   shav db delta <старая> <новая>                    дельта двух баз (+/- строки)
   shav db keygen [priv] [pub]                       ключи Ed25519 для подписи базы
   shav db sign <база> [priv]                        подписать базу (.sig рядом)
+  shav db migrate | export-text | vacuum | dedup    SQLite ⇄ текст и обслуживание базы
   shav import-clamav <файлы...> [--severity S] [--merge]  импорт баз ClamAV
   shav db build [--src DIR] [--out F] [--manifest M]  база из открытых источников
   shav net doctor [URL] [--json]                    проверить адреса обновления
   shav net sources [--json]                         открытые источники сигнатур
   shav net update [--delta] [--offline]             обновить базу (зеркала, повторы)
   shav net fetch|build [--src DIR]                  скачать сырьё / собрать базу
-  shav quarantine list | restore <id> | purge
+  shav quarantine list | restore <id> [--force] [--dry-run] | rm <id> | reconcile [--apply] | purge
   shav stats [--json]                               сводка: база, карантин, журнал сканов
   shav logs [path|list|tail|open|clean]             журналы запусков: logs/ДДММГГГГ-runN.log
   shav plugin list [--json] [--tags T] [--enabled]  каталог плагинов (API 2)
-  shav plugin new <id> | info <id> | on|off <id> | doctor | path  управление плагинами
-  shav conf list | get <ключ> | set <ключ=значение>
+  shav plugin new <id> | info <id> | preview <id> | on|off <id> | doctor | path
+  shav conf list | get <ключ> | set <ключ=значение> | migrate [--dry-run] | schema-version
   shav update-check [--json]                        сверить версию с сервером релизов
-  shav daemon start|status|stop|logs [N]            фоновый демон shavd (unix-socket, JSON)
+  shav daemon start|status|stop|logs [N] | rpc <json>   фоновый демон shavd (unix-socket, JSON)
   shav history <sha256|md5>                         паспорт файла (вердикты демона)
   shav doctor --deep                                диагностика + проверка демона
   shav forge — Конструктор: своё ядро (py/rs/cpp, модули)
   shav selftest                                     самопроверка всех ядер
   shav doctor                                       диагностика окружения
   shav tui                                          консольный интерфейс
-  shav gui                                          графический интерфейс (GTK3)
+  shav gui                                          GUI: GTK4 + libadwaita (есть legacy GTK3)
   shav version
 
 Окружение: SHAV_SCAN, SHAV_DBTOOL (пути к ядрам), SHAV_ENGINE=rs|py|custom:/путь,
-SHAV_CONF, SHAV_DB (каталог), SHAV_STATE.
+SHAV_CONF, SHAV_DB (каталог), SHAV_STATE, SHAVD_SOCKET (путь сокета демона).
 USAGE
 }
 
@@ -741,7 +743,11 @@ sh_scan() {
     esac
   done
   _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-scan.XXXXXX") || die "не создан временный каталог"
-  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT INT TERM
+  # #104: на INT/TERM убираем каталог И завершаем работу: иначе оболочка
+  # продолжала скан с уже удалённым $_tmpd
+  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT
+  trap 'rm -rf -- "$_tmpd"; exit 130' INT
+  trap 'rm -rf -- "$_tmpd"; exit 143' TERM
   : > "$_tmpd/paths"; : > "$_tmpd/flags"
   while [ $# -gt 0 ]; do
     case $1 in
@@ -781,16 +787,25 @@ sh_scan() {
     [ -n "$_fp" ] && shav_emit scan_file "$_fp"
   done < "$_tmpd/files"
   awk -F'\t' '$1=="THREAT"' "$_tmpd/out" 2>/dev/null | awk -F'\t' '!seen[$2]++' > "$_tmpd/finds" || :
+  _qfail=0
   while IFS="$(printf '\t')" read -r _tag _tp _tn _ts _tt _td; do
     [ -n "$_tp" ] || continue
     shav_emit on_detect "$_tp" "$_tn" "$_ts" "$_tt" "$_td"
     if [ "$_quar" = 1 ]; then
-      _qm=$(quarantine_add "$_tp" "$_tn" 2>/dev/null) || _qm=""
-      [ -n "$_qm" ] && printf '%s\n' "$_qm" >> "$_tmpd/out"
-      _qid=""; case $_qm in *"$(printf '\t')"*) _qid=${_qm##*"$(printf '\t')"} ;; esac
+      # #105: stderr не глушим — причина отказа (мало места и т.п.) должна быть видна
+      if _qm=$(quarantine_add "$_tp" "$_tn"); then
+        printf '%s\n' "$_qm" >> "$_tmpd/out"
+        _qid=""; case $_qm in *"$(printf '\t')"*) _qid=${_qm##*"$(printf '\t')"} ;; esac
+      else
+        _qid=""
+        _qfail=$((_qfail+1))
+      fi
       shav_emit on_quarantine "$_tp" "$_qid" "$_tn" "$_ts"
     fi
   done < "$_tmpd/finds"
+  if [ "$_qfail" -gt 0 ]; then
+    printf 'карантин: не помещено файлов — %s (причина выше)\n' "$_qfail" >&2
+  fi
   _nsc=$(awk -F'\t' '$1=="DONE"{split($2,a,"=");s+=a[2]} END{print s+0}' "$_tmpd/out")
   _nt=$(awk -F'\t' '$1=="DONE"{split($4,a,"=");t+=a[2]} END{print t+0}' "$_tmpd/out")
   shav_emit post_scan "$_nsc" "$_nt"
@@ -1021,7 +1036,10 @@ sh_check() {   # check <файл> [--json] [--no-log]
   [ -n "$_file" ] || die "check: нужен файл"
   [ -e "$_file" ] || die "check: файла нет: $_file"
   _tmpd=$(mktemp -d "${TMPDIR:-/tmp}/shav-check.XXXXXX") || die "не создан временный каталог"
-  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT INT TERM
+  # #104: см. sh_scan — на сигналах каталог убираем и выходим
+  trap 'rlog exit "код $?"; rm -rf -- "$_tmpd"' EXIT
+  trap 'rm -rf -- "$_tmpd"; exit 130' INT
+  trap 'rm -rf -- "$_tmpd"; exit 143' TERM
   printf '%s\n' "$_file" > "$_tmpd/paths"
   _rc=0
   _sc=$(scan_core) || die "нет ядер скана — bash build.sh (Rust) или поставь python3 (py-ядро)"
@@ -1193,9 +1211,11 @@ plugin_doctor() {
   # #61: последний статус каждого обработчика из runlog
   if [ -s "$PLUG_STATE/runlog" ]; then
     echo "[ок] последние запуски обработчиков:"
+    # #111: без gawk-only strftime — на mawk раздел печатался пустым.
+    # Показываем unix-время и человекочитаемое через date в оболочке.
     awk -F'\t' '{
       key = $1 " " $2
-      last[key] = $3 " " strftime("%H:%M:%S", $4)
+      last[key] = $3 " " $4
       order[key] = NR
     } END {
       for (k in order) {
@@ -1349,7 +1369,15 @@ if [ "$cmd" = plugin ]; then sh_plugin "$@"; exit $?; fi
 # ----------------------------------------------------------------- daemon 6.0-alpha
 SHAVD_PY="$APP/daemon/shavd.py"
 shavd_socket() {
-  printf '%s\n' "${SHAVD_SOCKET:-$(XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; printf '%s\n' "$XDG_RUNTIME_DIR/shav.sock")}"
+  if [ -n "${SHAVD_SOCKET:-}" ]; then printf '%s\n' "$SHAVD_SOCKET"; return 0; fi
+  _rd=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  # #103: в контейнерах и WSL без systemd-logind /run/user/N нет и создать его
+  # нельзя — уходим в каталог состояния, иначе демон падал с PermissionError
+  if [ ! -d "$_rd" ] || [ ! -w "$_rd" ]; then
+    _rd="$SHAV_STATE/run"
+    mkdir -p -- "$_rd" 2>/dev/null || :
+  fi
+  printf '%s\n' "$_rd/shav.sock"
 }
 shavd_ping() {
   _sk=$(shavd_socket)
