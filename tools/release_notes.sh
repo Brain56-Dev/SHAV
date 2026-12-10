@@ -11,7 +11,7 @@ CH="$ROOT/CHANGELOG.md"
 {
   echo "## shav $V"
   echo
-  echo "Архив \`shav-$V.tar.gz\`: связка, три ядра (Python/Rust/C++), TUI, GTK3 GUI,"
+  echo "Архив \`shav-$V.tar.gz\`: связка, три ядра (Python/Rust/C++), TUI, GTK4 GUI,"
   echo "база сигнатур, Конструктор ядер и скрипты установки — всё в одном файле."
   echo
   echo "### Запуск без установки"
@@ -22,7 +22,7 @@ CH="$ROOT/CHANGELOG.md"
   echo "./shav selftest           # самопроверка всех ядер"
   echo "./shav scan ~/Downloads   # скан каталога"
   echo "./shav tui                # консольный интерфейс"
-  echo "./shav gui                # GTK3, если есть python3-gi"
+  echo "./shav gui                # GTK4 + libadwaita (если есть python3-gi)"
   echo '```'
   echo
   echo "Rust и C++ ядра уже собраны в архиве; для пересборки на месте — \`./build.sh\`."
