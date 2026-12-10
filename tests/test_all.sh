@@ -772,6 +772,8 @@ echo "   undo 20/20 — ок"
 
 
 echo "== 32. 6.0-rc: trust через демон, паритет py/rs на EICAR"
+# подстраховка: не должно остаться демона от прошлой секции
+SHAV_DB="$T/p31-db" SHAV_STATE="$T/p31-state" ./shav daemon stop >/dev/null 2>&1 || true
 P32="$T/p32"; mkdir -p "$P32"
 mkdir -p "$T/p32-db" "$T/p32-state"
 cp db/signatures.db "$T/p32-db/signatures.db"
@@ -846,6 +848,8 @@ echo "   trust/паритет py-rs — ок"
 
 echo "== 33. 6.0: p95 ответа демона < 50 мс (ping/history, локальный сокет)"
 P33="$T/p33"; mkdir -p "$P33"
+# подстраховка: не должно остаться демона от прошлой секции
+SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" ./shav daemon stop >/dev/null 2>&1 || true
 mkdir -p "$T/p33-db" "$T/p33-state"
 cp db/signatures.db "$T/p33-db/signatures.db"
 SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0: daemon start"
@@ -897,6 +901,8 @@ echo "   p95 < 50мс (ping/history) — ок"
 
 echo "== 34. 6.0: подъём serve-ядра < 10с (сборка движка через демон)"
 P34="$T/p34"; mkdir -p "$P34"
+# подстраховка: не должно остаться демона от прошлой секции
+SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" ./shav daemon stop >/dev/null 2>&1 || true
 mkdir -p "$T/p34-db" "$T/p34-state"
 cp db/signatures.db "$T/p34-db/signatures.db"
 T0=$(date +%s)

@@ -1436,6 +1436,14 @@ cmd_daemon() { # <start|stop|status|logs|rpc> ...
     stop)
       [ -S "$_sk" ] || { echo "shavd не запущен"; return 0; }
       shavd_rpc '{"cmd":"shutdown"}' >/dev/null 2>&1 || :
+      # ждём, пока демон закроет сокет (shutdown обрабатывается в event loop;
+      # без ожидания следующая секция может застать старый сокет)
+      _t0=$(date +%s 2>/dev/null || echo 0)
+      while [ -S "$_sk" ]; do
+        _tn=$(date +%s 2>/dev/null || echo 0)
+        [ $((_tn - _t0)) -ge 5 ] && break
+        sleep 0.2
+      done
       rm -f "$_pidf"
       echo "shavd остановлен" ;;
     status)
