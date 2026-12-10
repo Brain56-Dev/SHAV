@@ -65,4 +65,33 @@ cat > "$OUT/manifest.json" <<JSON
 }
 JSON
 (cd "$OUT" && sha256sum shav-"$VER".tar.gz signatures.db signatures.db.sha256 manifest.json inventory.txt > SHA256SUMS)
+# #44: подписанный манифест (опционально): SHAV_SIGN_KEY=приватный ключ
+# создаёт manifest.json.sig и db .sig — идентификатор ключа помещается в
+# manifest (key_id — первые 8 байт sha256 публичного ключа).
+SIGN=${SHAV_SIGN_KEY:-}
+if [ -n "$SIGN" ] && [ -r "$SIGN" ]; then
+  PUB=${SHAV_SIGN_PUB:-"$SIGN.pub"}
+  if [ -r "$PUB" ]; then
+    KEY_ID=$(sha256sum "$PUB" | cut -d' ' -f1 | head -c 16)
+    python3 "$ROOT/lib/ed25519.py" sign "$OUT/manifest.json" "$SIGN" \
+      && mv "$OUT/manifest.json.sig" "$OUT/manifest.json.sig" 2>/dev/null || :
+    python3 "$ROOT/lib/ed25519.py" sign "$OUT/signatures.db" "$SIGN" \
+      && echo "подписаны manifest.json/база (key_id=$KEY_ID)"
+    # добавить key_id в manifest
+    python3 - "$OUT/manifest.json" "$KEY_ID" <<'PY'
+import json, sys
+p, kid = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(open(p, encoding="utf-8"))
+    d["key_id"] = kid
+    d["signed"] = True
+    json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+except Exception:
+    pass
+PY
+    (cd "$OUT" && sha256sum manifest.json >> SHA256SUMS)
+  else
+    echo "SHAV_SIGN_KEY задан, но нет публичного ключа $PUB — подпись не создана" >&2
+  fi
+fi
 echo "релиз shav $VER ($COMMIT) → $OUT; файлов в архиве: $NFILES"; ls -l "$OUT"

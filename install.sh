@@ -154,7 +154,9 @@ if [ -f gui/legacy/shav_gui.py ]; then
 fi
 # Конструктор ядер (shav forge) и исходники для него
 mkdir -p "$APP/tools" "$APP/forge/templates"
-[ -f tools/coreforge.py ] && install -m755 tools/coreforge.py "$APP/tools/"
+  [ -f tools/coreforge.py ] && install -m755 tools/coreforge.py "$APP/tools/"
+  [ -f tools/scan_diff.py ] && install -m755 tools/scan_diff.py "$APP/tools/"
+  [ -f tools/mkrelease.sh ] && install -m755 tools/mkrelease.sh "$APP/tools/"
 cp -R forge/templates/. "$APP/forge/templates/" 2>/dev/null || :
 cp -R core-py "$APP/core-py" 2>/dev/null || :
 cp -R core-rs "$APP/core-rs" 2>/dev/null || :
