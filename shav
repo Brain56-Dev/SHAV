@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 6.1.1 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
+# shav 6.2.0 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI — интерфейс; GUI — GTK4 + libadwaita.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="6.1.1"
+VERSION="6.2.0"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
