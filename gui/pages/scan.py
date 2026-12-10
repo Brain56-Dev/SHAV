@@ -42,8 +42,26 @@ class ScanPage(Gtk.Box):
         pass
 
     def _choose(self, _b=None):
-        dlg = Gtk.FileDialog()
-        dlg.select_folder(callback=self._folder, parent=self.get_root())
+        if hasattr(Gtk, "FileDialog"):
+            dlg = Gtk.FileDialog()
+            dlg.select_folder(callback=self._folder, parent=self.get_root())
+        else:
+            self._legacy_folder()
+
+    def _legacy_folder(self):
+        """GTK < 4.10: нет FileDialog — используем Gtk.FileChooserNative."""
+        dlg = Gtk.FileChooserNative(
+            title="Выбрать папку",
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+            accept_label="Выбрать", cancel_label="Отмена",
+            parent=self.get_root())
+        dlg.connect("response", self._legacy_folder_resp)
+        dlg.show()
+
+    def _legacy_folder_resp(self, dlg, resp):
+        if resp == Gtk.ResponseType.ACCEPT:
+            self.entry.set_text(dlg.get_file().get_path())
+        dlg.destroy()
 
     def _folder(self, dlg, res):
         try:
@@ -63,14 +81,23 @@ class ScanPage(Gtk.Box):
         self.run_btn.set_label("Сканирую…")
         self.out.set_text("сканирую %s (%s)…" % (path, engine))
 
-        def done(_rc, report):
+        def done(rc, report):
             self.run_btn.set_sensitive(True)
             self.run_btn.set_label("Сканировать")
-            st = report.get("stats", {}) if isinstance(report, dict) else {}
-            findings = report.get("findings", []) if isinstance(report, dict) else []
-            lines = ["угроз: %s · проверено: %s" % (
-                st.get("threats", "0"), st.get("scanned", "0"))]
-            for f in findings:
+            if not isinstance(report, dict):
+                self.out.set_text("скан завершился ошибкой")
+                return
+            scanned = "%s" % report.get("scanned", "?")
+            threats = "%s" % report.get("threats", "0")
+            if report.get("scanned") == 0 and report.get("errors", 0) > 0:
+                scanned = "0 (файлы не проверены)"
+            lines = ["угроз: %s · проверено: %s%s" % (
+                threats, scanned,
+                " · движок: %s" % report.get("engine", "?")
+                if report.get("engine") else "")]
+            if report.get("errmsg"):
+                lines.append("ошибка: %s" % report["errmsg"])
+            for f in report.get("findings") or []:
                 lines.append("  [%s] %s — %s" % (
                     f.get("severity"), f.get("path"), f.get("name")))
             self.out.set_text("\n".join(lines) if lines else "чисто")

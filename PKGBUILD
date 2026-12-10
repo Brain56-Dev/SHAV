@@ -1,12 +1,12 @@
 # Maintainer: Roman
 pkgname=shav
-pkgver=4.5.0
+pkgver=6.1.1
 pkgrel=1
-pkgdesc="Собственный антивирус: скан (Python/Rust), база (C++), sh-связка, русский TUI и GTK3 GUI"
+pkgdesc="Собственный антивирус: скан (Python/Rust), база (C++), sh-связка, TUI, демон shavd и GUI GTK4"
 arch=('x86_64' 'aarch64')
 url='https://example.local/shav'
 license=('MIT')
-depends=('bash' 'python' 'python-gobject' 'gtk3' 'coreutils' 'grep')
+depends=('bash' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'coreutils' 'grep')
 makedepends=('gcc' 'rust')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')  # updpkgsums
@@ -31,9 +31,13 @@ package() {
   install -Dm755 shav "$pkgdir/usr/bin/shav"
   install -Dm755 shav-tui "$pkgdir/usr/bin/shav-tui"
   install -Dm755 shav-gui "$pkgdir/usr/bin/shav-gui"
-  install -d "$pkgdir/usr/lib/shav/bin"
+  install -d "$pkgdir/usr/lib/shav/bin" "$pkgdir/usr/lib/shav/daemon"
   install -m755 bin/shav-db bin/shav-scan bin/shav-core-py "$pkgdir/usr/lib/shav/bin/"
-  cp -R lib plugins tui gui "$pkgdir/usr/lib/shav/"
+  install -m755 daemon/shavd.py "$pkgdir/usr/lib/shav/daemon/shavd.py"
+  cp -R lib plugins "$pkgdir/usr/lib/shav/"
+  cp -R gui "$pkgdir/usr/lib/shav/gui"
+  install -d "$pkgdir/usr/lib/shav/tui"
+  install -m755 tui/shav_tui.py "$pkgdir/usr/lib/shav/tui/shav_tui.py"
   install -d "$pkgdir/usr/lib/shav/tools" "$pkgdir/usr/lib/shav/forge"
   install -m755 tools/coreforge.py "$pkgdir/usr/lib/shav/tools/"
   cp -R forge/templates "$pkgdir/usr/lib/shav/forge/"

@@ -3,7 +3,7 @@
 from gi.repository import Gtk
 
 from ..protocol import FileHistory, TRUST_LABEL
-from ..widgets import label, scrolled, sev_badge
+from ..widgets import label, scrolled, sev_badge, clear_listbox
 
 
 class PassportPage(Gtk.Box):
@@ -39,14 +39,14 @@ class PassportPage(Gtk.Box):
         data = self.backend.history(sha)
         if not data:
             self.info.set_text("похоже, демон не запущен — history требует shavd")
-            self.view.remove_all()
+            clear_listbox(self.view)
             return
         fh = FileHistory.from_json(data)
         trust = TRUST_LABEL.get(fh.trust, fh.trust)
         self.info.set_text(
             "sha256: %s\nвпервые: %s\nпоследний раз: %s\nизменений: %s\nдоверие: %s" % (
                 sha, fh.first_seen, fh.last_seen, fh.changes, trust))
-        self.view.remove_all()
+        clear_listbox(self.view)
         if not fh.verdicts:
             self.view.append(Gtk.Label(label="вердиктов пока нет",
                                        margin_top=10, margin_bottom=10))
@@ -54,8 +54,7 @@ class PassportPage(Gtk.Box):
             b = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
                         margin_top=4, margin_bottom=4,
                         margin_start=10, margin_end=10)
-            b.append(sev_badge(v.verdict if v.verdict in (
-                "critical", "high", "medium", "low", "clean") else "clean"))
+            b.append(sev_badge(v.verdict))
             vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             vb.set_hexpand(True)
             vb.append(label("%s · %s" % (v.path, v.engine), wrap=True))

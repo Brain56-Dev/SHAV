@@ -37,6 +37,11 @@ BEGIN {
   }
 }
 
+$1 == "ERR" {
+  nerr++
+  next
+}
+
 $1 == "THREAT" {
   n++
   TP[n] = $2; TN[n] = $3; TS[n] = $4; TT[n] = $5
@@ -77,8 +82,8 @@ END {
   if (mode == "jsonl") {
     printf "{\"ts\":\"%s\",\"version\":\"%s\",\"core\":\"%s\",\"paths\":[", esc(ts), esc(ver), esc(core)
     for (i = 1; i <= np; i++) printf "%s\"%s\"", (i > 1 ? "," : ""), esc(P[i])
-    printf "],\"scanned\":%d,\"skipped\":%d,\"threats\":%d,\"quarantined\":%d,\"by_severity\":{\"critical\":%d,\"high\":%d,\"medium\":%d,\"low\":%d},\"seconds\":%.3f}\n", \
-      scanned, skipped, threats, nq, SV["critical"], SV["high"], SV["medium"], SV["low"], secs
+    printf "],\"scanned\":%d,\"skipped\":%d,\"threats\":%d,\"quarantined\":%d,\"errors\":%d,\"by_severity\":{\"critical\":%d,\"high\":%d,\"medium\":%d,\"low\":%d},\"seconds\":%.3f}\n", \
+      scanned, skipped, threats, nq, nerr, SV["critical"], SV["high"], SV["medium"], SV["low"], secs
     exit 0
   }
 
@@ -86,8 +91,8 @@ END {
   printf "\"paths\":["
   for (i = 1; i <= np; i++) printf "%s\"%s\"", (i > 1 ? "," : ""), esc(P[i])
   printf "],"
-  printf "\"scanned\":%d,\"skipped\":%d,\"threats\":%d,\"quarantined\":%d,\"seconds\":%.3f,", \
-    scanned, skipped, threats, nq, secs
+  printf "\"scanned\":%d,\"skipped\":%d,\"threats\":%d,\"quarantined\":%d,\"errors\":%d,\"seconds\":%.3f,", \
+    scanned, skipped, threats, nq, nerr, secs
   printf "\"by_severity\":{\"critical\":%d,\"high\":%d,\"medium\":%d,\"low\":%d},", \
     SV["critical"], SV["high"], SV["medium"], SV["low"]
   printf "\"findings\":["
@@ -97,5 +102,5 @@ END {
     if (TP[i] in Q) printf ",\"quarantine_id\":\"%s\"", esc(Q[TP[i]])
     printf "}"
   }
-  printf "],\"ok\":%s}\n", (threats > 0 ? "false" : "true")
+  printf "],\"ok\":%s}\n", (threats > 0 || nerr > 0 ? "false" : "true")
 }

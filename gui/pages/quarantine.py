@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # gui/pages/quarantine.py — Карантин (+ undo-тосты) (6.1).
-from gi.repository import Gtk
+from gi.repository import Gtk, GObject
 
 from ..widgets import label, scrolled
 
@@ -19,14 +19,40 @@ class QuarantinePage(Gtk.Box):
         row.append(refresh)
         purge = Gtk.Button(label="Очистить",
                            css_classes=["destructive-action"])
-        purge.connect("clicked", lambda _b: self.backend.quarantine_purge(
-            lambda rc, out, err: self.refresh()))
+        purge.connect("clicked", lambda _b: self._confirm_purge())
         row.append(purge)
         self.append(row)
 
         self.view = Gtk.ListBox()
         self.view.get_style_context().add_class("boxed-list")
         self.append(scrolled(self.view))
+
+    def _confirm_purge(self):
+        rows = self.backend.quarantine_list()
+        n = len(rows)
+        dlg = Gtk.AlertDialog(
+            message="Очистить карантин?",
+            detail="Будут удалены все %d записей. Это действие необратимо." % n,
+            buttons=["Отмена", "Очистить"],
+            default_button=0, cancel_button=0)
+        dlg.choose(self.get_root(), None, self._on_purge_confirm)
+
+    def _on_purge_confirm(self, dlg, result):
+        try:
+            btn = dlg.choose_finish(result)
+        except Exception:
+            return
+        if btn != 1:
+            return
+        def done(rc, out, err):
+            self.refresh()
+            win = self.get_root()
+            if hasattr(win, "toast"):
+                if rc == 0:
+                    win.toast("карантин очищен")
+                else:
+                    win.toast("ошибка очистки: %s" % (err.strip() or out.strip() or "код %d" % rc))
+        self.backend.quarantine_purge(cb=done)
 
     def refresh(self):
         while True:
@@ -57,6 +83,10 @@ class QuarantinePage(Gtk.Box):
         def done(rc, out, err):
             self.refresh()
             win = self.get_root()
-            if hasattr(win, "toast"):
+            if not hasattr(win, "toast"):
+                return
+            if rc == 0:
                 win.toast("файл возвращён из карантина")
+            else:
+                win.toast("не удалось вернуть: %s" % (err.strip() or out.strip() or "код %d" % rc))
         self.backend.quarantine_restore(qid, cb=done)

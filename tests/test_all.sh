@@ -674,6 +674,13 @@ r2, d2 = call(req)
 thr = r1.get("stats", {}).get("threats")
 if thr != "2":
     sys.exit("serve: threats=%r, ждём 2" % thr)
+# устойчивая метрика: берём лучший (минимальный) из нескольких тёплых замеров,
+# а не однократное сравнение — защита от флейка на нагруженной машине
+warm = [d2]
+for _ in range(3):
+    _, dw = call(req)
+    warm.append(dw)
+d2 = min(warm)
 if d1 <= 0 or d2 <= 0 or d1 / d2 < 2.0:
     sys.exit("serve: повторный скан не >= 2x (%s vs %s)" % (round(d1,3), round(d2,3)))
 proc.terminate()

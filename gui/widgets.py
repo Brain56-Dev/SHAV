@@ -60,8 +60,14 @@ def stat_card(title, value_class=""):
 
 
 def sev_badge(sev):
-    cls = styles.SEV_PILL.get(str(sev).lower(), styles.SEV_PILL.get("clean"))
-    return label(str(sev).upper() if sev else "", cls=cls, xalign=0.5)
+    sev = str(sev).lower() if sev else ""
+    # вердикт (threat) ≠ шкала severity: threat показываем как угрозу,
+    # неизвестное никогда не выдаём за clean
+    if sev in ("threat", "clean", "unknown"):
+        cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
+    else:
+        cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
+    return label(sev.upper() if sev else "", cls=cls, xalign=0.5)
 
 
 def scrolled(widget, width=-1, height=-1):
@@ -71,6 +77,33 @@ def scrolled(widget, width=-1, height=-1):
     if width > 0 or height > 0:
         sw.set_size_request(width, height)
     return sw
+
+
+def clear_listbox(box):
+    """Удалить все строки ListBox, не полагаясь на remove_all (GTK < 4.12)."""
+    if hasattr(box, "remove_all"):
+        try:
+            box.remove_all()
+            return
+        except Exception:
+            pass
+    start = box.get_first_child()
+    while start is not None:
+        nxt = start.get_next_sibling()
+        box.remove(start)
+        start = nxt
+
+
+def clear_liststore(store):
+    """Удалить все элементы gio.ListStore без remove_all (GLib < 2.76)."""
+    if hasattr(store, "remove_all"):
+        try:
+            store.remove_all()
+            return
+        except Exception:
+            pass
+    while store.get_n_items() > 0:
+        store.remove(0)
 
 
 class Row(GObject.Object):

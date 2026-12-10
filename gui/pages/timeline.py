@@ -3,7 +3,7 @@
 from gi.repository import Gtk
 
 from ..protocol import Event
-from ..widgets import label, scrolled, sev_badge
+from ..widgets import label, scrolled, sev_badge, clear_listbox
 
 
 class TimelinePage(Gtk.Box):
@@ -23,7 +23,7 @@ class TimelinePage(Gtk.Box):
         self.append(scrolled(self.view))
 
     def refresh(self):
-        self.view.remove_all()
+        clear_listbox(self.view)
         try:
             events = [Event.from_json(e) for e in self.backend.events(1000)]
         except Exception:

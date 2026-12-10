@@ -2,7 +2,7 @@
 # gui/pages/settings.py — Настройки (6.1). Adw.ActionRow свичи.
 from gi.repository import Adw, Gtk
 
-from ..widgets import label, scrolled
+from ..widgets import label, scrolled, clear_listbox
 
 
 class SettingsPage(Gtk.Box):
@@ -24,7 +24,7 @@ class SettingsPage(Gtk.Box):
         self._entries = {}
 
     def refresh(self):
-        self.list.remove_all()
+        clear_listbox(self.list)
         conf = self.backend.conf_list()
         if not conf:
             self.list.append(Gtk.Label(label="конфигурация пуста",

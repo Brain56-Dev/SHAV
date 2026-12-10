@@ -26,21 +26,30 @@ APP_ROWS = (
 )
 
 
+# необходимые API для заголовка сохраняем; навигация — с fallback для Adw < 1.4
+try:
+    _HAS_NAV_SPLIT = hasattr(Adw, "NavigationSplitView")
+except AttributeError:
+    _HAS_NAV_SPLIT = False
+
+
 class ShavWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, default_width=1100, default_height=700)
         self.set_title("shav")
         self.backend = Backend()
 
-        # шапка
-        hb = Gtk.HeaderBar()
+        # шапка: через Adw.ToolbarView — set_titlebar на Adw.ApplicationWindow
+        # не поддерживается (GTK 4.14+, Ubuntu 24.04)
+        self.toolbar = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         t = label("shav", cls="title")
         s = label("сигнатурный антивирус", cls="subtitle")
         title_box.append(t)
         title_box.append(s)
         hb.set_title_widget(title_box)
-        self.set_titlebar(hb)
+        self.toolbar.add_top_bar(hb)
 
         # меню
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic")
@@ -84,20 +93,33 @@ class ShavWindow(Adw.ApplicationWindow):
             self.listbox.append(r)
         self.listbox.connect("row-selected", self._on_row)
 
-        nav = Adw.NavigationSplitView(
-            sidebar_width_fraction=0.22, min_sidebar_width=200,
-            max_sidebar_width=340)
+        if _HAS_NAV_SPLIT:
+            nav = Adw.NavigationSplitView(
+                sidebar_width_fraction=0.22, min_sidebar_width=200,
+                max_sidebar_width=340)
 
-        side_page = Adw.NavigationPage.new(self.listbox, "Разделы")
-        nav.set_sidebar(side_page)
+            side_page = Adw.NavigationPage.new(self.listbox, "Разделы")
+            nav.set_sidebar(side_page)
 
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        main_box.append(self.stack)
-        content_page = Adw.NavigationPage.new(main_box, "shav")
-        nav.set_content(content_page)
+            main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            main_box.append(self.stack)
+            content_page = Adw.NavigationPage.new(main_box, "shav")
+            nav.set_content(content_page)
+        else:
+            # Adw < 1.4: NavigationSplitView нет — простая двухпанельная раскладка
+            nav = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+            side_scroll = Gtk.ScrolledWindow()
+            side_scroll.set_child(self.listbox)
+            side_scroll.set_size_request(200, -1)
+            nav.set_start_child(side_scroll)
+            main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            main_box.append(self.stack)
+            nav.set_end_child(main_box)
+            nav.set_position(220)
 
         self.toast_overlay = Adw.ToastOverlay(child=nav)
-        self.set_content(self.toast_overlay)
+        self.toolbar.set_content(self.toast_overlay)
+        self.set_content(self.toolbar)
 
         self.listbox.select_row(self.listbox.get_row_at_index(0))
 

@@ -258,6 +258,10 @@ fn parse_atom(ch: &[char], pos: &mut usize) -> Result<Node, ParseErr> {
     match c {
         '(' => {
             *pos += 1;
+            // (?: ... ) — незахватывающая группа: содержимое разбираем как группу
+            if *pos + 1 < ch.len() && ch[*pos] == '?' && ch[*pos + 1] == ':' {
+                *pos += 2;
+            }
             let alts = parse_alt(ch, pos)?;
             if *pos >= ch.len() || ch[*pos] != ')' {
                 return Err(ParseErr("нет закрывающей )".into()));
@@ -561,6 +565,7 @@ struct Sig {
 
 struct Db {
     total: usize,
+    bad: usize,
     hashes: HashMap<String, (String, String)>,
     content: Vec<Sig>,
     name: Vec<Sig>,
@@ -569,20 +574,20 @@ struct Db {
 fn load_db(path: &str) -> Result<Db, String> {
     let text = fs::read_to_string(path)
         .map_err(|_| format!("не найден файл базы: {}", path))?;
-    let mut db = Db { total: 0, hashes: HashMap::new(), content: Vec::new(), name: Vec::new() };
+    let mut db = Db { total: 0, bad: 0, hashes: HashMap::new(), content: Vec::new(), name: Vec::new() };
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         // формат: K|паттерн|Имя|sev — паттерн может содержать '|', поэтому
         // разбираем с концов: первый '|' отделяет тип, последние два — имя и severity
-        let (kind_s, rest) = match line.split_once('|') { Some(x) => x, None => continue };
+        let (kind_s, rest) = match line.split_once('|') { Some(x) => x, None => { db.bad += 1; continue } };
         let kind = kind_s.to_uppercase();
-        let (rest2, sev) = match rest.rsplit_once('|') { Some(x) => x, None => continue };
-        let (pat, name) = match rest2.rsplit_once('|') { Some(x) => x, None => continue };
+        let (rest2, sev) = match rest.rsplit_once('|') { Some(x) => x, None => { db.bad += 1; continue } };
+        let (pat, name) = match rest2.rsplit_once('|') { Some(x) => x, None => { db.bad += 1; continue } };
         match kind.as_str() {
             "H" => {
                 let key = pat.to_lowercase();
-                if key.len() != 64 { continue; }
+                if key.len() != 64 { db.bad += 1; continue; }
                 db.hashes.insert(key, (name.to_string(), sev.to_string()));
                 db.total += 1;
             }
@@ -593,10 +598,13 @@ fn load_db(path: &str) -> Result<Db, String> {
                         if kind == "R" { db.content.push(sig); } else { db.name.push(sig); }
                         db.total += 1;
                     }
-                    Err(e) => eprintln!("ERR\tбитая сигнатура в базе: {} ({})", name, e),
+                    Err(e) => {
+                        db.bad += 1;
+                        eprintln!("ERR\tбитая сигнатура в базе: {} ({})", name, e);
+                    }
                 }
             }
-            _ => {}
+            _ => { db.bad += 1; }
         }
     }
     Ok(db)
@@ -947,6 +955,7 @@ fn selftest(o: &Options) -> i32 {
         Err(e) => { err_out(&e); return 2; }
     };
     rep!("db-load", db.total >= 3);
+    rep!("db-no-bad", db.bad == 0);
     rep!("regex-eicar-str", {
         match Re::parse("[E]ICAR-STANDARD-ANTIVIRUS-TEST-FILE") {
             Ok(re) => re_is_match(&re, EICAR),

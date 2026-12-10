@@ -1,0 +1,83 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка ядер (C++/Rust/Python) и selftest
+        run: |
+          bash build.sh
+          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st ./shav selftest
+      - name: Полный тест-сьют
+        run: |
+          bash tests/test_all.sh
+        env:
+          CI: "1"
+      - name: Диагностический архив при сбое
+        if: failure()
+        run: |
+          set +e
+          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st ./shav doctor > /tmp/ci-doctor.log 2>&1
+          ls -la /tmp/ci-doctor.log /tmp/shav-* 2>/dev/null
+        continue-on-error: true
+
+  gui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Установка зависимостей GTK4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
+            python3-pip xvfb dbus-x11
+      - name: Сборка и установка во временный префикс
+        run: |
+          bash build.sh
+          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st \
+            ./install.sh --prefix "$HOME/.local" --no-build
+      - name: shav doctor на установленной копии
+        run: |
+          HOME="$HOME" PATH="$HOME/.local/bin:$PATH" \
+          SHAV_CONF="$HOME/.config/shav/shav.conf" \
+          SHAV_DB="$HOME/.local/share/shav/db" \
+          SHAV_STATE="$HOME/.local/state/shav" \
+            shav doctor
+      - name: Smoke реального GTK4-окна (Xvfb)
+        run: |
+          set -e
+          export XDG_RUNTIME_DIR=/tmp/xdg
+          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1280x800x24 & XVFB_PID=$!
+          sleep 2
+          HOME="$HOME" PATH="$HOME/.local/bin:$PATH" \
+          SHAV_CONF="$HOME/.config/shav/shav.conf" \
+          SHAV_DB="$HOME/.local/share/shav/db" \
+          SHAV_STATE="$HOME/.local/state/shav" \
+            shav gui --smoke
+          kill $XVFB_PID 2>/dev/null || true
+      - name: Скан EICAR на установленной копии
+        run: |
+          set -e
+          export T=$(mktemp -d)
+          printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\n' > "$T/eicar.txt"
+          HOME="$HOME" PATH="$HOME/.local/bin:$PATH" \
+          SHAV_CONF="$HOME/.config/shav/shav.conf" \
+          SHAV_DB="$HOME/.local/share/shav/db" \
+          SHAV_STATE="$HOME/.local/state/shav" \
+            shav scan "$T/eicar.txt" --json | tee /tmp/eicar.json
+          python3 - <<'PY'
+import json
+with open("/tmp/eicar.json") as f:
+    d = json.load(f)
+assert d.get("threats", 0) > 0, d
+print("GUI/установка: EICAR найден — ок")
+PY

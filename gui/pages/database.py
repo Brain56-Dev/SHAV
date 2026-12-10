@@ -2,7 +2,7 @@
 # gui/pages/database.py — База сигнатур (6.1). ColumnView-фабрика.
 from gi.repository import Gtk
 
-from ..widgets import Row, label, make_column_view, scrolled
+from ..widgets import Row, label, make_column_view, scrolled, clear_liststore
 
 
 class DatabasePage(Gtk.Box):
@@ -30,12 +30,12 @@ class DatabasePage(Gtk.Box):
 
     def refresh(self):
         self._all = self.backend.db_export()
-        self.store.remove_all()
+        clear_liststore(self.store)
         self._apply_filter()
 
     def _apply_filter(self):
         flt = self.filter.get_text().lower()
-        self.store.remove_all()
+        clear_liststore(self.store)
         rows = [r for r in self._all if not flt
                 or flt in r["name"].lower() or flt in r["value"].lower()]
         for r in rows[:5000]:

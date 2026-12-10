@@ -158,13 +158,28 @@ class Shavd:
         fh = self.db.execute(
             "SELECT first_seen, last_seen, changes, trust FROM file_history "
             "WHERE sha256=?", (sha256,)).fetchone()
+        verdicts = []
+        for r in rows:
+            v = dict(r)
+            sigs = v.get("signatures")
+            if isinstance(sigs, str):
+                try:
+                    sigs = json.loads(sigs)
+                except ValueError:
+                    sigs = [sigs]
+            elif not isinstance(sigs, list):
+                sigs = []
+            v["signatures"] = sigs
+            verdicts.append(v)
         return {
             "sha256": sha256,
-            "verdicts": [dict(r) for r in rows],
+            "verdicts": verdicts,
             "first_seen": fh["first_seen"] if fh else None,
             "last_seen": fh["last_seen"] if fh else None,
             "changes": fh["changes"] if fh else 0,
             "trust": fh["trust"] if fh else "unknown",
+            "id_kind": "sha256" if len(sha256) == 64 else
+                       ("md5" if len(sha256) == 32 else "sha1"),
         }
 
     def _stats(self):
@@ -259,6 +274,15 @@ class Shavd:
                 report = json.loads(out_b[0].decode("utf-8", "replace"))
             except Exception:
                 pass
+            for f in report.get("findings", []) or []:
+                fpath = f.get("path", "")
+                detail = f.get("detail", "")
+                sha = detail if (len(detail) == 64 and
+                                 all(c in "0123456789abcdef" for c in detail)) else \
+                    self._sha256_file(fpath)
+                name = f.get("name") or ""
+                self.record_verdict(sha, fpath, engine, "threat", 0,
+                                    [name] if name else None)
             self._record_event("done", {"report": report})
             return {"ok": True, "report": report, "engine": engine}
         # py: через serve-процесс (держим его живым)
@@ -387,10 +411,12 @@ class Shavd:
                     env={**os.environ})
                 out_b, err_b = await asyncio.wait_for(proc.communicate(), 300)
                 out = (out_b or b"").decode("utf-8", "replace")
-                ok = proc.returncode in (0, 1, 3)
+                moved = "QMOV\t" in out
+                ok = proc.returncode in (0, 1, 3) and moved
                 self.record_action("quarantine", target)
                 return {"ok": ok, "act": "quarantine", "id": target,
-                        "rc": proc.returncode}
+                        "rc": proc.returncode, "moved": moved,
+                        **({} if moved else {"error": "файл не перемещён в карантин"})}
             except Exception as e:
                 return {"ok": False, "act": "quarantine", "id": target,
                         "error": f"{type(e).__name__}: {e}"}
@@ -426,7 +452,18 @@ class Shavd:
                         rows = self.db.execute(
                             "SELECT id, ts, kind, payload FROM events ORDER BY id DESC LIMIT ?",
                             (limit,)).fetchall()
-                        evs = [dict(r) for r in reversed(rows)]
+                        evs = []
+                        for r in reversed(rows):
+                            ev = {"ev": r["kind"], "ts": r["ts"], "id": r["id"]}
+                            try:
+                                pl = json.loads(r["payload"])
+                            except (ValueError, TypeError):
+                                pl = None
+                            if isinstance(pl, dict):
+                                ev.update(pl)
+                            elif pl is not None:
+                                ev["payload"] = pl
+                            evs.append(ev)
                         self._send(writer, {"ok": True, "events": evs})
                     elif cmd == "record":
                         self._send(writer, {"ok": True, **await self._record_q(req)})

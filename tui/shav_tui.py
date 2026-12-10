@@ -57,12 +57,14 @@ def read_conf():
     return out
 
 def conf_get(key, default=""):
+    val = default
     for k, v in read_conf():
-        if k == key: return v
-    return default
+        if k == key: val = v  # последнее вхождение побеждает (как CLI)
+    return val
 
 def conf_set(key, value):
-    """Пишет ключ в конфиг (создаёт .bak). Комментарии сохраняются."""
+    """Пишет ключ в конфиг (создаёт .bak). Заменяет все вхождения ключа
+    одним (последним) — как CLI conf set. Комментарии сохраняются."""
     try: shutil.copy2(CONF, CONF + ".bak")
     except OSError: pass
     lines = []
@@ -70,15 +72,16 @@ def conf_set(key, value):
         with open(CONF, encoding="utf-8") as f: lines = f.readlines()
     except OSError: pass
     hit = False
-    for i, ln in enumerate(lines):
+    out = []
+    for ln in lines:
         s = ln.strip()
         if s and not s.startswith("#") and "=" in s and s.split("=", 1)[0].strip() == key:
-            lines[i] = "%s=%s\n" % (key, value); hit = True; break
-    if not hit:
-        if lines and not lines[-1].endswith("\n"): lines[-1] += "\n"
-        lines.append("%s=%s\n" % (key, value))
+            hit = True
+            continue  # все старые вхождения удаляем
+        out.append(ln)
+    out.append("%s=%s\n" % (key, value))
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF, "w", encoding="utf-8") as f: f.writelines(lines)
+    with open(CONF, "w", encoding="utf-8") as f: f.writelines(out)
 
 def cli(args, timeout=240):
     """Запускает пускач shav с аргументами; возвращает (код, вывод)."""
@@ -263,16 +266,23 @@ def spawn_update_check(app):
     threading.Thread(target=run, daemon=True).start()
 
 def load_quar_rows():
-    """Карантин: строки манифеста id|orig|имя|время (терпимо к лишнему)."""
+    """Карантин: строки манифеста id|оригинал|имя|время.
+    Оригинал может содержать "|", поэтому поля справа режем от конца
+    (тот же канонический разбор, что в lib/quarantine.sh qu_parse)."""
     rows = []
     try:
         with open(QMAN, encoding="utf-8", errors="replace") as f:
             for ln in f:
-                p = ln.rstrip("\n").split("|")
-                if not p or not p[0]: continue
-                rows.append({"id": p[0], "orig": p[1] if len(p) > 1 else "?",
-                             "name": p[2] if len(p) > 2 else "?",
-                             "ts": p[3] if len(p) > 3 else ""})
+                s = ln.rstrip("\n")
+                if not s: continue
+                qid, qrest = s.split("|", 1)
+                if not qid or "|" not in qrest: continue
+                qwhen = qrest.rsplit("|", 1)[-1]
+                qrest2 = qrest.rsplit("|", 1)[0]
+                qsig = qrest2.rsplit("|", 1)[-1]
+                qorig = qrest2.rsplit("|", 1)[0] if "|" in qrest2 else qrest2
+                rows.append({"id": qid, "orig": qorig,
+                             "name": qsig, "ts": qwhen})
     except OSError: pass
     return rows
 
@@ -720,11 +730,11 @@ class App:
 
     def frame(self):
         """Полный кадр: боковая панель, экран, каркас, оверлей."""
-        self.scr.erase()
         spawn_update_check(self)
         dw = self.rail_width()
         if not dw:
             self._view_win = None
+            self.scr.erase()
             self.header()
             try: SCREENS.get(self.screen_id, {}).get("draw", lambda a: None)(self)
             except Exception as e:  # экран не должен ронять программу
@@ -734,8 +744,18 @@ class App:
             if self.overlay: self.overlay["fn"]()
             self.scr.noutrefresh(); curses.doupdate()
             return
+        # панель рисуется в главном экране; она сама очищает свою зону
+        # (0..dw-1). Экран — в отдельном подокне view (dw..w-1): erase() только
+        # подокна, чтобы главный экран не затирал его содержимое при doupdate.
         self._draw_rail(dw)
         view = self._rail_view(dw)
+        # на всякий случай переставим подокно на нужное место (некоторые
+        # curses-реализации сбрасывают позицию после resize)
+        try:
+            view.mvwin(0, dw)
+            view.resize(*self.scr.getmaxyx()[:1], max(1, self.scr.getmaxyx()[1] - dw))
+        except curses.error:
+            pass
         view.erase()
         real = self.scr
         self.scr = view
@@ -749,6 +769,9 @@ class App:
             if self.overlay: self.overlay["fn"]()
         finally:
             self.scr = real
+        # подокно и главный экран обновляем в одном doupdate; порядок важен:
+        # noutrefresh(view) → noutrefresh(scr) → doupdate. Не очищаем главный
+        # экран целиком перед этим — иначе его правые пробелы закроют view.
         view.noutrefresh()
         self.scr.noutrefresh()
         curses.doupdate()
@@ -953,9 +976,26 @@ class App:
                             k2, v2 = kv.split("=", 1)
                             try: sc[k2] = int(v2)
                             except ValueError: sc[k2] = v2
+                elif sc.get("jsonx") and s and s.startswith("{"):
+                    sc["json_tail"] = s
+                    try:
+                        j = json.loads(s)
+                        if isinstance(j, dict):
+                            sc["scanned"] = int(j.get("scanned", 0))
+                            sc["skipped"] = int(j.get("skipped", 0))
+                            sc["threats"] = int(j.get("threats", 0))
+                            sc["rc"] = 1 if j.get("threats", 0) or not j.get("ok", True) else 0
+                            for f in j.get("findings") or []:
+                                self.findings.append({"path": f.get("path", ""), "name": f.get("name", ""),
+                                                     "sev": f.get("severity", ""), "typ": f.get("type", ""),
+                                                     "detail": f.get("detail", "")})
+                    except (ValueError, TypeError):
+                        pass
         except (OSError, ValueError): pass
         if p.poll() is not None:
-            sc["done"] = True; sc["rc"] = p.returncode
+            sc["done"] = True
+            if not sc.get("jsonx"):
+                sc["rc"] = p.returncode
             sc["dt"] = time.time() - sc["t0"]
 
 # заглушка до части 3/4: SCREENS заполняется в registry (часть 4)
@@ -2594,7 +2634,15 @@ def main(argv):
         for a in ACTIONS: print("%-18s %-10s %-6s %s" % (a["id"], a["screen"], a.get("key") or "-", a["label"]))
         return 0
     if "--theme" in args:
-        i = args.index("--theme"); theme = args[i + 1]; del args[i:i + 2]
+        i = args.index("--theme")
+        if i + 1 >= len(args):
+            print("--theme: нужно имя темы (см. --list-themes)", file=sys.stderr)
+            return 2
+        theme = args[i + 1]
+        if theme not in THEME_ORDER:
+            print("--theme: неизвестная тема: %s (см. --list-themes)" % theme, file=sys.stderr)
+            return 2
+        del args[i:i + 2]
     if "--smoke" in args:
         rep = []
         def _go(scr):
