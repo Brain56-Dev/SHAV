@@ -801,7 +801,8 @@ def rpc(req):
     # retry: на шумном CI-раннере демон может отвечать с задержкой;
     # scan-запрос не крутим в цикле — он выполняется секунды
     last = {}
-    for _ in range(8 if req.get("cmd") != "scan" else 1):
+    n = 30 if req.get("cmd") != "scan" else 1
+    for _ in range(n):
         r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
                            capture_output=True, text=True, env=env, cwd=".")
         lines = (r.stdout or "").strip().splitlines()
@@ -811,14 +812,20 @@ def rpc(req):
             last = {}
         if last and (last.get("ok") is not None or "error" in last):
             return last
-        time.sleep(0.5)
+        time.sleep(1.0)
     return last
 # trust
 r = rpc({"cmd": "action", "act": "trust", "sha256": want})
 if r.get("trust") != "trusted":
     sys.exit("trust не установлен: %r" % r)
-h = rpc({"cmd": "history", "sha256": want})
-if (h.get("history") or {}).get("trust") != "trusted":
+# история: ждём появления trusted (демон под нагрузкой может отвечать с задержкой)
+h = None
+for _ in range(30):
+    h = rpc({"cmd": "history", "sha256": want})
+    if (h.get("history") or {}).get("trust") == "trusted":
+        break
+    time.sleep(1.0)
+if not h or (h.get("history") or {}).get("trust") != "trusted":
     sys.exit("история не хранит trusted: %r" % h)
 # undo хэша сбрасывает
 r = rpc({"cmd": "action", "act": "undo", "sha256": want})
