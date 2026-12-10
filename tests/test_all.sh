@@ -783,7 +783,16 @@ p = pathlib.Path(sys.argv[1])
 PYEOF32A
 HASH=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f
 SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0-rc: daemon start"
-sleep 1
+# ждём готовность демона (serve-ядро прогревается при старте)
+OK=0
+for i in $(seq 1 40); do
+  if SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" \
+     ./shav daemon rpc '{"cmd":"ping"}' >/dev/null 2>&1; then
+    OK=1; break
+  fi
+  sleep 1
+done
+[ "$OK" = 1 ] || fail "6.0-rc: демон не поднялся"
 SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" python3 - "$P32" "$HASH" <<'PYEOF32' || fail "6.0-rc: trust/паритет"
 import json, os, subprocess, sys, time
 path, want = sys.argv[1], sys.argv[2]
