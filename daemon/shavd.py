@@ -93,6 +93,76 @@ class Shavd:
         self._serve_lock = asyncio.Lock()
         self._serve_ready = asyncio.Event()
 
+        # #34: очередь задач (минимальная версия: одна активная)
+        self.tasks = {}               # id -> {path, engine, status, ts, report, error}
+        self._task_seq = 0
+
+    def _load_tasks_from_events(self):
+        """#40: после перезапуска помечаем прежние активные задачи interrupted."""
+        try:
+            rows = self.db.execute(
+                "SELECT id, ts, kind, payload FROM events WHERE kind IN ('task_submit','task_done') "
+                "ORDER BY id").fetchall()
+        except Exception:
+            return
+        active = {}
+        for r in rows:
+            try:
+                pl = json.loads(r["payload"]) or {}
+            except (ValueError, TypeError):
+                pl = {}
+            tid = str(pl.get("task_id", ""))
+            if not tid:
+                continue
+            if r["kind"] == "task_submit":
+                active[tid] = pl
+            elif r["kind"] == "task_done":
+                active.pop(tid, None)
+        for tid, pl in active.items():
+            self.tasks[tid] = {
+                "path": pl.get("path", ""),
+                "engine": pl.get("engine", "py"),
+                "status": "interrupted",
+                "ts": pl.get("ts", 0),
+                "error": "демон перезапущен во время выполнения",
+            }
+
+    def _task_submit(self, path, engine):
+        self._task_seq += 1
+        tid = "t%d" % self._task_seq
+        ts = now()
+        self.tasks[tid] = {"path": path, "engine": engine, "status": "queued",
+                           "ts": ts, "report": None, "error": None}
+        self._record_event("task_submit", {"task_id": tid, "path": path,
+                                           "engine": engine, "ts": ts})
+        return tid
+
+    def _task_finish(self, tid, report=None, error=None):
+        if tid in self.tasks:
+            if error:
+                self.tasks[tid]["status"] = "error"
+                self.tasks[tid]["error"] = error
+            else:
+                self.tasks[tid]["status"] = "done"
+                self.tasks[tid]["report"] = report
+        self._record_event("task_done", {"task_id": tid, "error": error})
+
+    def _task_list(self):
+        rows = []
+        for tid, t in sorted(self.tasks.items()):
+            rows.append({"id": tid, "path": t["path"], "engine": t["engine"],
+                         "status": t["status"], "ts": t["ts"],
+                         "has_report": bool(t.get("report"))})
+        return rows
+
+    def _task_get(self, tid):
+        t = self.tasks.get(tid)
+        if not t:
+            return None
+        return {"id": tid, "path": t["path"], "engine": t["engine"],
+                "status": t["status"], "ts": t["ts"],
+                "report": t.get("report"), "error": t.get("error")}
+
     # ------------------------------------------------------------- запись
     def _record_event(self, kind, payload, ts=None):
         ts = ts or now()
@@ -252,6 +322,18 @@ class Shavd:
         await asyncio.sleep(0.05)
         self._serve_ready.set()
         return proc
+
+    async def _task_runner(self, tid, path, engine):
+        """#34: выполняет фоновую задачу (минимальная версия — через _scan)
+        и фиксирует результат в self.tasks/событиях."""
+        try:
+            resp = await self._scan({"path": path, "opts": {"engine": engine}}, None)
+            self._task_finish(tid, report=resp.get("report", resp))
+        except Exception as e:
+            if tid in self.tasks:
+                self.tasks[tid]["status"] = "error"
+                self.tasks[tid]["error"] = "%s: %s" % (type(e).__name__, e)
+            self._record_event("task_done", {"task_id": tid, "error": str(e)})
 
     async def _scan(self, payload, writer):
         """Scan через serve-ядро py (6.0-beta): демон держит ядро одним
@@ -467,6 +549,31 @@ class Shavd:
                         self._send(writer, {"ok": True, "events": evs})
                     elif cmd == "record":
                         self._send(writer, {"ok": True, **await self._record_q(req)})
+                    elif cmd == "task_submit":
+                        path = str(req.get("path", "") or "")
+                        engine = str(req.get("engine", "py") or "py")
+                        if not path:
+                            self._send(writer, {"ok": False, "error": "нет path"})
+                            continue
+                        active = [t for t in self.tasks.values() if t["status"] in ("queued", "running")]
+                        if active:
+                            self._send(writer, {"ok": False,
+                                                "error": "задача уже выполняется: %s"
+                                                % next(iter(self.tasks.keys()))})
+                            continue
+                        tid = self._task_submit(path, engine)
+                        self.tasks[tid]["status"] = "running"
+                        asyncio.create_task(self._task_runner(tid, path, engine))
+                        self._send(writer, {"ok": True, "task_id": tid, "status": "running"})
+                    elif cmd == "task_list":
+                        self._send(writer, {"ok": True, "tasks": self._task_list()})
+                    elif cmd == "task_get":
+                        tid = str(req.get("id", "") or req.get("task_id", "") or "")
+                        t = self._task_get(tid)
+                        if t is None:
+                            self._send(writer, {"ok": False, "error": "нет задачи: %s" % tid})
+                        else:
+                            self._send(writer, {"ok": True, "task": t})
                     elif cmd == "scan":
                         self._send(writer, await self._scan(req, writer))
                     elif cmd == "action":
@@ -507,6 +614,8 @@ class Shavd:
                 pass
         if self.socket_path.exists():
             self.socket_path.unlink()
+        # #40: восстановить прежние задачи как interrupted
+        self._load_tasks_from_events()
         server = await asyncio.start_unix_server(self._handle, path=str(self.socket_path))
         try:
             os.chmod(self.socket_path, 0o700)

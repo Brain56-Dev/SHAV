@@ -266,7 +266,7 @@ def spawn_update_check(app):
     threading.Thread(target=run, daemon=True).start()
 
 def load_quar_rows():
-    """Карантин: строки манифеста id|оригинал|имя|время.
+    """Карантин: строки манифеста id|оригинал|имя|время[|sha256].
     Оригинал может содержать "|", поэтому поля справа режем от конца
     (тот же канонический разбор, что в lib/quarantine.sh qu_parse)."""
     rows = []
@@ -277,6 +277,10 @@ def load_quar_rows():
                 if not s: continue
                 qid, qrest = s.split("|", 1)
                 if not qid or "|" not in qrest: continue
+                # опциональный sha256 — последнее поле, если похоже на hex
+                tail = qrest.rsplit("|", 1)[-1]
+                if len(tail) == 64:
+                    qrest = qrest.rsplit("|", 1)[0]
                 qwhen = qrest.rsplit("|", 1)[-1]
                 qrest2 = qrest.rsplit("|", 1)[0]
                 qsig = qrest2.rsplit("|", 1)[-1]

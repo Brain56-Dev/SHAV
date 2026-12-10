@@ -254,7 +254,8 @@ class Backend:
                 if len(parts) >= 4:
                     rows.append({"id": parts[1], "orig": parts[2],
                                  "sig": parts[3],
-                                 "when": parts[4] if len(parts) > 4 else ""})
+                                 "when": parts[4] if len(parts) > 4 else "",
+                                 "status": parts[5] if len(parts) > 5 else ""})
         return rows
 
     def quarantine_restore(self, qid, cb=None):
