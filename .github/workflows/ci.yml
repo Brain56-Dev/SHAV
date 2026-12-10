@@ -75,9 +75,9 @@ jobs:
           SHAV_STATE="$HOME/.local/state/shav" \
             shav scan "$T/eicar.txt" --json | tee /tmp/eicar.json
           python3 - <<'PY'
-import json
-with open("/tmp/eicar.json") as f:
-    d = json.load(f)
-assert d.get("threats", 0) > 0, d
-print("GUI/установка: EICAR найден — ок")
-PY
+          import json
+          with open("/tmp/eicar.json") as f:
+              d = json.load(f)
+          assert d.get("threats", 0) > 0, d
+          print("GUI/установка: EICAR найден — ок")
+          PY
