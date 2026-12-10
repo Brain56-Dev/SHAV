@@ -142,16 +142,23 @@ shav_emit() {
   [ -n "$SHAV_HOOKS" ] || return 0
   printf '%s' "$SHAV_HOOKS" | while IFS='|' read -r _he _hf; do
     [ "$_he" = "$_ev" ] || continue
+    _rc=0
     if [ "${SHAV_PLUGIN_TIMING:-0}" = 1 ]; then
       __st0=$(date +%s%N 2>/dev/null || date +%s)
-      ( "$_hf" "$@" ) || :
+      ( "$_hf" "$@" ) || _rc=$?
       __st1=$(date +%s%N 2>/dev/null || date +%s)
       mkdir -p -- "$SHAV_STATE/logs" 2>/dev/null || :
       printf '%s %s %s ms\n' "$_ev" "$_hf" "$(( (__st1 - __st0) / 1000000 ))" \
         >> "$SHAV_STATE/logs/hook_times.log" 2>/dev/null || :
     else
-      ( "$_hf" "$@" ) || :
+      ( "$_hf" "$@" ) || _rc=$?
     fi
+    # #61: статус последнего запуска каждого обработчика (без параметров,
+    # без содержимого и токенов — только код выхода и короткая причина)
+    if [ -n "$_rc" ] && [ "$_rc" != 0 ]; then _st=error; else _st=ok; fi
+    mkdir -p -- "$PLUG_STATE" 2>/dev/null || :
+    printf '%s\t%s\t%s\t%s\n' "$_ev" "$_hf" "$_st" "$(date +%s 2>/dev/null || echo 0)" \
+      >> "$PLUG_STATE/runlog" 2>/dev/null || :
   done
   return 0
 }
@@ -469,7 +476,17 @@ doctor() {
   fi
   if command -v systemctl >/dev/null 2>&1; then
     if systemctl --user is-enabled shav-scan.timer >/dev/null 2>&1; then
-      ok "таймер shav-scan включён ($(systemctl --user is-active shav-scan.timer 2>/dev/null || echo '?'))"
+      _st=$(systemctl --user is-active shav-scan.timer 2>/dev/null || echo '?')
+      ok "таймер shav-scan включён ($_st)"
+      # #68: показываем ближайший запуск и исход последнего, не путая
+      # «таймер активен» с «скан прошёл успешно»
+      _next=$(systemctl --user show shav-scan.timer -p NextElapseUSecRealtime --value 2>/dev/null | sed 's/^$/—/' )
+      [ -n "${_next:-}" ] || _next="—"
+      echo "  ближайший запуск: ${_next}"
+      _res="—"
+      _lres=$(systemctl --user show shav-scan.service -p Result --value 2>/dev/null || true)
+      [ -n "${_lres:-}" ] && [ "$_lres" != "unknown" ] && _res=$_lres
+      echo "  исход последнего запуска: ${_res} (Result systemd; «—» — ещё не запускался)"
     else
       warn "таймер не включён: systemctl --user enable --now shav-scan.timer"
     fi
@@ -933,8 +950,43 @@ sh_conf() {
         "$SHAV_CONF" > "$SHAV_CONF.new.$$" || die "не записан конфиг"
       mv -- "$SHAV_CONF.new.$$" "$SHAV_CONF"
       echo "$_k=$_v"; exit 0 ;;
+    schema-version)
+      # #67: версия схемы конфигурации
+      echo "1"; exit 0 ;;
+    migrate)
+      # #67: дополняет конфиг недостающими ключами комплекта, сохраняя
+      # комментарии и пользовательские значения. --dry-run ничего не пишет.
+      [ -r "$APP/conf/shav.conf" ] || die "нет эталонного конфига комплекта"
+      [ -r "$SHAV_CONF" ] || die "конфиг не найден: $SHAV_CONF"
+      _dry=0
+      case " $* " in *" --dry-run "*) _dry=1 ;; esac
+      if [ "$_dry" = 1 ]; then
+        echo "conf migrate --dry-run: новые ключи из $APP/conf/shav.conf:"
+        grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$APP/conf/shav.conf" 2>/dev/null |
+          awk -F= '{print $1}' | while IFS= read -r _k; do
+            [ -n "$_k" ] || continue
+            if ! grep -qE "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then
+              printf '  + %s\n' "$_k"
+            fi
+          done
+        exit 0
+      fi
+      # применение: резервная копия, затем дописываем недостающие ключи
+      cp -- "$SHAV_CONF" "$SHAV_CONF.bak" 2>/dev/null || :
+      _added=0
+      grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' -- "$APP/conf/shav.conf" 2>/dev/null |
+        awk -F= '{print $1}' | while IFS= read -r _k; do
+          [ -n "$_k" ] || continue
+          if ! grep -qE "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then
+            _kv=$(grep -E "^${_k}=" -- "$APP/conf/shav.conf" | head -1)
+            printf '%s\n' "$_kv" >> "$SHAV_CONF"
+            _added=$((_added+1))
+          fi
+        done
+      echo "migrated: $SHAV_CONF (копия: .bak)"
+      exit 0 ;;
     *)
-      die "conf: list | get <ключ> | set <ключ=значение>" ;;
+      die "conf: list | get <ключ> | set <ключ=значение> | schema-version | migrate [--dry-run]" ;;
   esac
 }
 
@@ -990,6 +1042,48 @@ sh_check() {   # check <файл> [--json] [--no-log]
 }
 
 SHAV_ARGV="$*"
+
+# #59: диагностический пакет для issue — локальный отчёт, ничего не отправляет.
+# Маскирует домашние пути и значения чувствительных ключей.
+sh_bug_report() {
+  _out=${1:-$PWD/shav-bug-report.md}
+  _home_esc=$(printf '%s' "$HOME" | sed 's/|/\\|/g')
+  _mask_key() {  # <строка> — прячет возможные токены/секреты после '='
+    printf '%s\n' "$1" | sed -E 's/(=)([^ ]{12,})/\1****/g'
+  }
+  {
+    echo "# shav bug report"
+    echo
+    echo "Сформирован: $(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')"
+    echo
+    echo "## Версии"
+    ./shav version 2>&1 | sed "s|$_home_esc|~|g"
+    echo
+    echo "## doctor"
+    ./shav doctor 2>&1 | sed "s|$_home_esc|~|g"
+    echo
+    echo "## Протокол демона"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user show shav-scan.timer -p NextElapseUSecRealtime --value 2>/dev/null || true
+    fi
+    echo
+    echo "## Последние строки журнала сканов"
+    if [ -f "$SHAV_STATE/logs/scan.jsonl" ]; then
+      tail -n 20 "$SHAV_STATE/logs/scan.jsonl" 2>/dev/null | sed "s|$_home_esc|~|g" || echo "(журнал недоступен)"
+    else
+      echo "(журнал не найден)"
+    fi
+    echo
+    echo "## Конфиг (замаскирован)"
+    if [ -r "$SHAV_CONF" ]; then
+      grep -vE -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$SHAV_CONF" 2>/dev/null \
+        | _mask_key | sed "s|$_home_esc|~|g" || true
+    else
+      echo "(конфиг не найден)"
+    fi
+  } > "$_out" 2>&1
+  echo "отчёт: $_out (проверьте, что в нём нет секретов, перед отправкой)"
+}
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
 
@@ -1096,6 +1190,23 @@ plugin_doctor() {
   else
     echo "[!!] нет записи в $PLUG_STATE"; _bad=1
   fi
+  # #61: последний статус каждого обработчика из runlog
+  if [ -s "$PLUG_STATE/runlog" ]; then
+    echo "[ок] последние запуски обработчиков:"
+    awk -F'\t' '{
+      key = $1 " " $2
+      last[key] = $3 " " strftime("%H:%M:%S", $4)
+      order[key] = NR
+    } END {
+      for (k in order) {
+        printf "  %s → %s\n", k, last[k]
+      }
+    }' "$PLUG_STATE/runlog" 2>/dev/null | sort -k1 | head -n 40
+    _errs=$(awk -F'\t' '$3 == "error" {n++} END{print n+0}' "$PLUG_STATE/runlog")
+    [ "$_errs" = 0 ] || echo "[~~] обработчиков с ошибкой: $_errs"
+  else
+    echo "[~~] плагины ещё не вызывались (runlog пуст)"
+  fi
   [ "${SHAV_NO_PLUGINS:-}" = 1 ] && echo "[~~] SHAV_NO_PLUGINS=1 — плагины сейчас отключены"
   if [ "$_bad" = 0 ]; then
     [ "$_warn" = 0 ] && echo "итог: всё в порядке" || echo "итог: замечаний $_warn, ошибок нет"
@@ -1167,6 +1278,28 @@ sh_plugin() {
       printf 'состояние:   %s\n' "$_st"
       printf 'размер:      %s строк\n' "$(wc -l < "$_f" | tr -d ' ')"
       printf 'события:     %s\n' "$(grep -oE 'shav_on[[:space:]]+[a-z_]+' "$_f" 2>/dev/null | awk '{print $2}' | sort -u | tr '\n' ' ')"
+      printf 'сеть:        %s\n' "$(grep -qE 'curl|wget|http' "$_f" 2>/dev/null && echo 'да (отправляет наружу)' || echo 'нет')"
+      ;;
+    preview)
+      # #58: локальный предпросмотр полей для сетевых плагинов — без сети.
+      # Показывает какие поля/аргументы получает плагин и маскирует секреты.
+      shift || :
+      _id=${1:-}; [ -n "$_id" ] || die "plugin preview: нужен id"
+      _f=$(plugin_find "$_id") || die "плагин не найден: $_id"
+      echo "предпросмотр плагина: $_id ($_f)"
+      if ! grep -qE 'curl|wget|http' "$_f" 2>/dev/null; then
+        echo "  плагин не отправляет данные наружу — предпросмотр сети не нужен"
+      else
+        echo "  плагин отправляет данные наружу. Секреты из конфига маскируются."
+        grep -nE 'TOKEN|secret|_tok|api[_-]?key|_chat|URL|url|webhook|WEBHOOK' "$_f" 2>/dev/null \
+          | sed -E 's/(=|: ).{8,}/\1****/' | head -n 20
+      fi
+      _evs=$(grep -oE 'shav_on[[:space:]]+[a-z_]+' "$_f" 2>/dev/null | awk '{print $2}' | sort -u | tr '\n' ' ')
+      echo "  события: $_evs"
+      echo "  поля события on_detect: 1=путь 2=имя угрозы 3=severity 4=тип 5=детали"
+      echo "  поля события scan_start: 1=путь сканирования"
+      echo "  настройки, которые будет читать плагин:"
+      grep -oE 'shav_cfg[[:space:]]+[a-z_]+' "$_f" 2>/dev/null | awk '{print "    " $2}' | sort -u
       ;;
     new)
       shift || :
@@ -1347,6 +1480,7 @@ if [ "$cmd" = db ] && [ "${1:-}" = delta ]; then shift; sh_db_delta "$@"; exit $
 if [ "$cmd" = db ] && [ "${1:-}" = keygen ]; then shift; sh_db_keygen "$@"; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = sign ]; then shift; sh_db_sign "$@"; exit $?; fi
 if [ "$cmd" = import-clamav ]; then shift; sh_import_clamav "$@"; exit $?; fi
+if [ "$cmd" = bug-report ]; then sh_bug_report "$@"; exit $?; fi
 
 case $cmd in
   forge)  # Конструктор ядер: свой код на 3 ЯП с выбором модулей

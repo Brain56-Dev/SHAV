@@ -67,7 +67,19 @@ def sev_badge(sev):
         cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
     else:
         cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
-    return label(sev.upper() if sev else "", cls=cls, xalign=0.5)
+    lbl = label(sev.upper() if sev else "", cls=cls, xalign=0.5)
+    # #55: текстовое пояснение для скринридера и пользователей без цветового
+    # восприятия — тяжесть читается независимо от цвета
+    _explain = {"critical": "критическая угроза", "high": "высокая угроза",
+                "medium": "средняя угроза", "low": "низкая угроза",
+                "clean": "чисто", "threat": "угроза", "unknown": "неизвестно"}
+    if sev in _explain:
+        lbl.set_tooltip_text(_explain[sev])
+        try:
+            lbl.set_accessible_role(Gtk.AccessibleRole.LABEL)
+        except Exception:
+            pass
+    return lbl
 
 
 def scrolled(widget, width=-1, height=-1):

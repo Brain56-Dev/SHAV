@@ -31,15 +31,39 @@ class ShavApplication(Adw.Application):
         self.win.present()
 
 
+def _gui_versions():
+    """#63: минимально поддерживаемые и фактические версии библиотек."""
+    import gi  # noqa: F401
+    out = []
+    try:
+        out.append("gtk=%d.%d.%d" % (Gtk.get_major_version(),
+                                     Gtk.get_minor_version(),
+                                     Gtk.get_micro_version()))
+    except Exception:
+        out.append("gtk=unknown")
+    try:
+        out.append("adwaita=%s" % Adw.MAJOR_VERSION if hasattr(Adw, "MAJOR_VERSION") else "adwaita=?" )
+    except Exception:
+        out.append("adwaita=unknown")
+    out.append("has_file_dialog=%s" % ("yes" if hasattr(Gtk, "FileDialog") else "no"))
+    out.append("min_versions=gtk>=4.10,adw>=1.4 (NavigationSplitView)")
+    return " · ".join(out)
+
+
 def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
     styles.setup()
     app = ShavApplication()
 
+    if "--versions" in argv:
+        print(_gui_versions())
+        return 0
+
     if "--smoke" in argv:
         # smoke: реальное главное окно, выход по таймеру.
         # Исключение при активации/построении распространяется и завершает
         # процесс с ненулевым кодом — smoke не «зеленеет» на сломанном GUI.
+        print(_gui_versions())
         def _smoke_activate(a):
             win = ShavWindow(a)
             win.present()

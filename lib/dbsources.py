@@ -619,19 +619,35 @@ def collect(o):
 
 
 def build_db(rows, max_total, sev_rank=SEVERITIES):
-    """Дедупликация по (тип, значение) + сортировка + лимит по количеству."""
+    """Дедупликация по (тип, значение) + детерминированная политика конфликтов.
+
+    #46: если один индикатор пришёл с несколькими именами/severity, выбираем
+    запись с самой высокой severity, при равенстве — лексикографически первое
+    имя. Список остальных претендентов кладём в BuildConflict (для отчёта).
+    Возвращает (items, конфликты)."""
     seen = {}
+    conflicts = []
     for kind, value, name, sev in rows:
         if kind not in ("H", "M", "B", "R", "F"):
             continue
         if sev not in SEVERITIES:
             sev = "medium"
         key = (kind, value.lower())
-        if key in seen:
-            continue
         name = re.sub(r"[\t|]", " ", str(name)).strip()[:80] or "shav.DB"
         value = str(value).strip()
         if not value:
+            continue
+        if key in seen:
+            cur = seen[key]
+            # конфликт: та же сигнатура, другое имя/severity
+            if (cur[3], cur[2]) != (sev, name):
+                conflicts.append({"key": f"{kind}|{value}",
+                                  "kept": f"{cur[2]}|{cur[3]}",
+                                  "candidate": f"{name}|{sev}"})
+            if sev_rank.index(sev) > sev_rank.index(cur[3]):
+                seen[key] = (kind, value, name, sev)  # выше severity побеждает
+            elif sev_rank.index(sev) == sev_rank.index(cur[3]) and name < cur[2]:
+                seen[key] = (kind, value, name, sev)  # равная — первое имя
             continue
         seen[key] = (kind, value, name, sev)
     # приоритет: хэши → байтовые образцы → имена → содержимое
@@ -640,7 +656,7 @@ def build_db(rows, max_total, sev_rank=SEVERITIES):
                                                  sev_rank.index(r[3]), r[2]))
     if max_total and len(items) > max_total:
         items = items[:max_total]
-    return items
+    return items, conflicts
 
 
 def write_text_db(path, items, header_extra=""):
@@ -666,7 +682,7 @@ def now_iso():
 
 def cmd_build(o):
     report, rows = collect(o)
-    items = build_db(rows, o.max_total)
+    items, conflicts = build_db(rows, o.max_total)
     if not items:
         die("ни одной сигнатуры не собрано (нет сырья или всё пропущено)")
     by_kind = {}
@@ -676,6 +692,12 @@ def cmd_build(o):
     write_text_db(o.out, items, header)
     print(f"база: {o.out} · {len(items)} сигнатур · "
           + " ".join(f"{k}={v}" for k, v in sorted(by_kind.items())))
+    if conflicts:
+        print(f"конфликтов: {len(conflicts)} (выбрана более высокая severity, "
+              f"при равенстве — первое имя)", file=sys.stderr)
+        for c in conflicts[:5]:
+            print(f"  {c['key']}: оставлено {c['kept']}, кандидат {c['candidate']}",
+                  file=sys.stderr)
     man = {
         "version": SHAV_VERSION,
         "generated_at": now_iso(),
@@ -683,6 +705,7 @@ def cmd_build(o):
         "sha256": sha256_of(o.out),
         "total": len(items),
         "by_kind": by_kind,
+        "conflicts": len(conflicts),
         "sources": [r for r in report if "id" in r],
     }
     if o.export_txt and os.path.abspath(o.export_txt) != os.path.abspath(o.out):

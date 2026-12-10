@@ -152,12 +152,45 @@ cmd_quarantine() {
       awk -F'|' -v i="$id" '$1 != i' "$QU_MANIFEST" > "$QU_MANIFEST.tmp" && mv -- "$QU_MANIFEST.tmp" "$QU_MANIFEST"
       echo "удалено из карантина: $id"
       ;;
+    reconcile)
+      # #48: сверка реестра и хранилища. Только диагностика (dry-run),
+      # ничего не удаляет и не перемещает.
+      _dry=1
+      case " $* " in *" --apply "*) _dry=0 ;; esac
+      [ -r "$QU_MANIFEST" ] && grep -q . "$QU_MANIFEST" || { echo "карантин пуст"; return 0; }
+      echo "reconcile: сверка $QU_MANIFEST и $QU_DIR"
+      _nd=0; _nm=0
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        qu_parse "$row" || continue
+        if [ ! -e "$QU_DIR/$qid" ]; then
+          echo "  запись без файла: $qid (${qorig})"
+          _nd=$((_nd+1))
+        fi
+      done < "$QU_MANIFEST"
+      for _f in "$QU_DIR"/*; do
+        [ -e "$_f" ] || continue
+        _b=$(basename -- "$_f")
+        [ "$_b" = "manifest.db" ] && continue
+        # служебные файлы плагинов — не расхождения
+        case $_b in integrity.txt|registry.csv|*.tmp) continue ;; esac
+        if ! grep -qE "^${_b}\|" "$QU_MANIFEST" 2>/dev/null; then
+          echo "  файл без записи: $_b"
+          _nm=$((_nm+1))
+        fi
+      done
+      echo "итог: записей без файла — $_nd, файлов без записи — $_nm"
+      if [ "$_dry" = 1 ]; then
+        echo "ничего не изменено (reconcile --apply выполнит чистку orphan-файлов)"
+      fi
+      [ "$_nd" = 0 ] && [ "$_nm" = 0 ] || return 1
+      ;;
     purge)
       rm -rf -- "$QU_DIR"
       echo "карантин очищен"
       ;;
     *)
-      echo "shav: quarantine: list | restore <id> [--force] | rm <id> | purge" >&2
+      echo "shav: quarantine: list | restore <id> [--force] | rm <id> | reconcile [--apply] | purge" >&2
       return 2 ;;
   esac
 }

@@ -13,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-MODE=user; PREFIX=""; WITH_TIMER=0; UNINSTALL=0; PURGE_DATA=0; NOBUILD=0; DCORE=""; WITH_DEPS=0
+MODE=user; PREFIX=""; WITH_TIMER=0; UNINSTALL=0; PURGE_DATA=0; NOBUILD=0; DCORE=""; WITH_DEPS=0; DRYRUN=0
 while [ $# -gt 0 ]; do
   case $1 in
     --user) MODE=user ;;
@@ -22,6 +22,7 @@ while [ $# -gt 0 ]; do
     --with-timer) WITH_TIMER=1 ;;
     --with-deps) WITH_DEPS=1 ;;
     --no-build) NOBUILD=1 ;;
+    --dry-run) DRYRUN=1 ;;
     --default-core) [ $# -ge 2 ] || { echo "--default-core требует py|rs|custom:/путь" >&2; exit 2; }; DCORE=$2; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge-data) PURGE_DATA=1 ;;
@@ -43,13 +44,42 @@ SDIR=$HOME/.config/systemd/user
 [ "$(id -u)" = 0 ] && [ "$MODE" = system ] && SDIR=/etc/systemd/user
 
 if [ "$UNINSTALL" = 1 ]; then
+  # #64: деинсталляция по инвентарю, сохранённому при установке; данные
+  # пользователя (конфиг/база/карантин) не трогаем без --purge-data
+  INVENTORY="$APP/.files"
+  PLAN=""
+  if [ -f "$INVENTORY" ]; then
+    PLAN=$(cat "$INVENTORY" 2>/dev/null || true)
+  else
+    PLAN=$(printf '%s\n' \
+      "$BIN/shav" "$BIN/shav-tui" "$BIN/shav-gui" \
+      "$APP" \
+      "$SDIR/shav-scan.service" "$SDIR/shav-scan.timer" \
+      "$SDIR/shav-dbupdate.service" "$SDIR/shav-dbupdate.timer")
+  fi
+  if [ "$DRYRUN" = 1 ]; then
+    echo "Деинсталляция (dry-run) из $PREFIX:"
+    printf '%s\n' "$PLAN" | sed "s|^$HOME|~|"
+    echo "Пользовательские данные сохраняются (конфиг, база, карантин)."
+    [ "$PURGE_DATA" = 1 ] && echo "С --purge-data будут удалены и они."
+    exit 0
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user disable --now shav-scan.timer shav-dbupdate.timer 2>/dev/null || true
     rm -f "$SDIR/shav-scan.service" "$SDIR/shav-scan.timer" "$SDIR/shav-dbupdate.service" "$SDIR/shav-dbupdate.timer"
     systemctl --user daemon-reload 2>/dev/null || true
   fi
-  rm -f "$BIN/shav" "$BIN/shav-tui" "$BIN/shav-gui"
-  rm -rf "$APP"
+  # удаляем только файлы из инвентаря (и каталог $APP целиком, он свой)
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case $f in
+      "$APP"|"$APP/"*) rm -rf -- "$f" ;;
+      *) rm -f -- "$f" 2>/dev/null || true ;;
+    esac
+  done <<EOF
+$PLAN
+EOF
+  if [ ! -d "$APP" ]; then rm -rf -- "$APP"; fi
   # ярлык и иконка GUI
   _xd=${XDG_DATA_HOME:-$HOME/.local/share}
   if [ "$MODE" = system ]; then _dd=$PREFIX/share/applications; _id=$PREFIX/share/icons/hicolor/scalable/apps
@@ -209,6 +239,16 @@ if command -v systemctl >/dev/null 2>&1; then
   else
     echo "→ таймер готов: systemctl --user enable --now shav-scan.timer"
   fi
+fi
+
+# #64: инвентарь управляемых файлов для аккуратной деинсталляции
+if [ "$DRYRUN" = 0 ]; then
+  {
+    printf '%s\n' "$BIN/shav" "$BIN/shav-tui" "$BIN/shav-gui"
+    printf '%s\n' "$APP"
+    printf '%s\n' "$SDIR/shav-scan.service" "$SDIR/shav-scan.timer" \
+      "$SDIR/shav-dbupdate.service" "$SDIR/shav-dbupdate.timer"
+  } > "$APP/.files" 2>/dev/null || :
 fi
 
 echo

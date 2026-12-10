@@ -91,15 +91,22 @@ class ScanPage(Gtk.Box):
             threats = "%s" % report.get("threats", "0")
             if report.get("scanned") == 0 and report.get("errors", 0) > 0:
                 scanned = "0 (файлы не проверены)"
-            lines = ["угроз: %s · проверено: %s%s" % (
-                threats, scanned,
+            findings = report.get("findings") or []
+            # #53: «файлы с находками» и «совпадения» раздельно; группируем по пути
+            files = {}
+            for f in findings:
+                files.setdefault(f.get("path") or "?", []).append(f)
+            lines = ["угроз (совпадений): %s · файлов: %s · проверено: %s%s" % (
+                threats, len(files), scanned,
                 " · движок: %s" % report.get("engine", "?")
                 if report.get("engine") else "")]
             if report.get("errmsg"):
                 lines.append("ошибка: %s" % report["errmsg"])
-            for f in report.get("findings") or []:
-                lines.append("  [%s] %s — %s" % (
-                    f.get("severity"), f.get("path"), f.get("name")))
+            for fpath, fs in sorted(files.items()):
+                lines.append("  ▸ %s (%d):" % (fpath, len(fs)))
+                for f in fs:
+                    lines.append("      [%s] %s" % (
+                        f.get("severity"), f.get("name")))
             self.out.set_text("\n".join(lines) if lines else "чисто")
 
         self.backend.scan(path, engine, cb=done)
