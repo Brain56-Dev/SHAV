@@ -40,6 +40,8 @@ package() {
   install -m755 tui/shav_tui.py "$pkgdir/usr/lib/shav/tui/shav_tui.py"
   install -d "$pkgdir/usr/lib/shav/tools" "$pkgdir/usr/lib/shav/forge"
   install -m755 tools/coreforge.py "$pkgdir/usr/lib/shav/tools/"
+  install -m755 tools/scan_diff.py "$pkgdir/usr/lib/shav/tools/"
+  install -m755 tools/mkrelease.sh "$pkgdir/usr/lib/shav/tools/"
   cp -R forge/templates "$pkgdir/usr/lib/shav/forge/"
   install -Dm644 conf/shav.conf "$pkgdir/usr/lib/shav/conf/shav.conf"
   install -Dm644 db/signatures.db "$pkgdir/usr/share/shav/db/signatures.db"

@@ -1481,6 +1481,12 @@ if [ "$cmd" = db ] && [ "${1:-}" = keygen ]; then shift; sh_db_keygen "$@"; exit
 if [ "$cmd" = db ] && [ "${1:-}" = sign ]; then shift; sh_db_sign "$@"; exit $?; fi
 if [ "$cmd" = import-clamav ]; then shift; sh_import_clamav "$@"; exit $?; fi
 if [ "$cmd" = bug-report ]; then sh_bug_report "$@"; exit $?; fi
+if [ "$cmd" = diff-reports ]; then
+  # #54: сравнение двух JSON-отчётов скана
+  [ $# -eq 2 ] || die "diff-reports: нужно два файла: shav diff-reports OLD.json NEW.json"
+  [ -f "$APP/tools/scan_diff.py" ] || die "нет tools/scan_diff.py — переустанови shav"
+  exec "${PYTHON:-python3}" "$APP/tools/scan_diff.py" "$@"
+fi
 
 case $cmd in
   forge)  # Конструктор ядер: свой код на 3 ЯП с выбором модулей
