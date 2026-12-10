@@ -15,6 +15,10 @@ JSON-строки с \n-терминатором.
   {"cmd":"record","kind":"...","payload":{...}}-> {"ok":true,"id":N}  (лог совместимости)
   {"cmd":"scan","path":"...","opts":{...}}    -> {"ev":"progress"}... {"ev":"done","report":...}
   {"cmd":"action","act":"quarantine|trust|undo","id":N} -> {"ok":true}
+  {"cmd":"task_submit","path":"...","engine":"py"} -> {"ok":true,"task_id":"t1","status":"running"}
+  {"cmd":"task_list"}                         -> {"ok":true,"tasks":[...]}
+  {"cmd":"task_get","id":"t1"}                -> {"ok":true,"task":{...}}
+  {"cmd":"task_cancel","id":"t1"}             -> {"ok":true,"status":"cancelled"}
   {"cmd":"shutdown"}                          -> {"ok":true,"bye":true}
 
 Запуск: shavd [--db PATH] [--socket PATH] [--idle 1800]
@@ -30,6 +34,9 @@ import time
 from pathlib import Path
 
 VERSION = "6.1"
+PROTOCOL = 1
+CAPS = ["scan", "stats", "history", "events", "subscribe", "action",
+        "task_submit", "task_list", "task_get", "task_cancel", "shutdown"]
 
 DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))
@@ -328,12 +335,26 @@ class Shavd:
         и фиксирует результат в self.tasks/событиях."""
         try:
             resp = await self._scan({"path": path, "opts": {"engine": engine}}, None)
+            # #35: если задачу успели отменить — не засчитываем как завершённую
+            if self.tasks.get(tid, {}).get("status") == "cancelled":
+                return
             self._task_finish(tid, report=resp.get("report", resp))
         except Exception as e:
             if tid in self.tasks:
                 self.tasks[tid]["status"] = "error"
                 self.tasks[tid]["error"] = "%s: %s" % (type(e).__name__, e)
             self._record_event("task_done", {"task_id": tid, "error": str(e)})
+
+    def _task_cancel(self, tid):
+        t = self.tasks.get(tid)
+        if not t:
+            return None
+        if t["status"] in ("done", "error", "interrupted"):
+            return {"status": t["status"]}
+        t["status"] = "cancelled"
+        t["error"] = "отменено пользователем"
+        self._record_event("task_done", {"task_id": tid, "cancelled": True})
+        return {"status": "cancelled"}
 
     async def _scan(self, payload, writer):
         """Scan через serve-ядро py (6.0-beta): демон держит ядро одним
@@ -522,6 +543,7 @@ class Shavd:
                 try:
                     if cmd == "ping":
                         self._send(writer, {"ok": True, "version": VERSION,
+                                            "proto": PROTOCOL, "caps": CAPS,
                                             "pid": os.getpid(), "started": self._started})
                     elif cmd == "subscribe":
                         await self._subscribe(reader, writer)
@@ -574,6 +596,13 @@ class Shavd:
                             self._send(writer, {"ok": False, "error": "нет задачи: %s" % tid})
                         else:
                             self._send(writer, {"ok": True, "task": t})
+                    elif cmd == "task_cancel":
+                        tid = str(req.get("id", "") or req.get("task_id", "") or "")
+                        r = self._task_cancel(tid)
+                        if r is None:
+                            self._send(writer, {"ok": False, "error": "нет задачи: %s" % tid})
+                        else:
+                            self._send(writer, {"ok": True, "task_id": tid, **r})
                     elif cmd == "scan":
                         self._send(writer, await self._scan(req, writer))
                     elif cmd == "action":
