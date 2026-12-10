@@ -785,14 +785,25 @@ HASH=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f
 SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0-rc: daemon start"
 sleep 1
 SHAV_DB="$T/p32-db" SHAV_STATE="$T/p32-state" PATH="$PWD/bin:$PATH" python3 - "$P32" "$HASH" <<'PYEOF32' || fail "6.0-rc: trust/паритет"
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 path, want = sys.argv[1], sys.argv[2]
 env = dict(os.environ)
 def rpc(req):
-    r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
-                       capture_output=True, text=True, env=env, cwd=".")
-    lines = (r.stdout or "").strip().splitlines()
-    return json.loads(lines[-1]) if lines else {}
+    # retry: на шумном CI-раннере демон может отвечать с задержкой;
+    # scan-запрос не крутим в цикле — он выполняется секунды
+    last = {}
+    for _ in range(8 if req.get("cmd") != "scan" else 1):
+        r = subprocess.run(["./shav", "daemon", "rpc", json.dumps(req)],
+                           capture_output=True, text=True, env=env, cwd=".")
+        lines = (r.stdout or "").strip().splitlines()
+        try:
+            last = json.loads(lines[-1]) if lines else {}
+        except ValueError:
+            last = {}
+        if last and (last.get("ok") is not None or "error" in last):
+            return last
+        time.sleep(0.5)
+    return last
 # trust
 r = rpc({"cmd": "action", "act": "trust", "sha256": want})
 if r.get("trust") != "trusted":
