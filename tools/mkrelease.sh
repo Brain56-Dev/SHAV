@@ -64,7 +64,8 @@ cat > "$OUT/manifest.json" <<JSON
   "reproducible": true
 }
 JSON
-(cd "$OUT" && sha256sum shav-"$VER".tar.gz signatures.db signatures.db.sha256 manifest.json inventory.txt > SHA256SUMS)
+# #102: SHA256SUMS собирается один раз — после подписи (см. ниже), иначе
+# manifest.json попадает в список дважды с разными хэшами и `sha256sum -c` падает
 # #44: подписанный манифест (опционально): SHAV_SIGN_KEY=приватный ключ
 # создаёт manifest.json.sig и db .sig — идентификатор ключа помещается в
 # manifest (key_id — первые 8 байт sha256 публичного ключа).
@@ -73,8 +74,7 @@ if [ -n "$SIGN" ] && [ -r "$SIGN" ]; then
   PUB=${SHAV_SIGN_PUB:-"$SIGN.pub"}
   if [ -r "$PUB" ]; then
     KEY_ID=$(sha256sum "$PUB" | cut -d' ' -f1 | head -c 16)
-    python3 "$ROOT/lib/ed25519.py" sign "$OUT/manifest.json" "$SIGN" \
-      && mv "$OUT/manifest.json.sig" "$OUT/manifest.json.sig" 2>/dev/null || :
+    python3 "$ROOT/lib/ed25519.py" sign "$OUT/manifest.json" "$SIGN" || :
     python3 "$ROOT/lib/ed25519.py" sign "$OUT/signatures.db" "$SIGN" \
       && echo "подписаны manifest.json/база (key_id=$KEY_ID)"
     # добавить key_id в manifest
@@ -89,9 +89,15 @@ try:
 except Exception:
     pass
 PY
-    (cd "$OUT" && sha256sum manifest.json >> SHA256SUMS)
   else
     echo "SHAV_SIGN_KEY задан, но нет публичного ключа $PUB — подпись не создана" >&2
   fi
 fi
+# #102: контрольные суммы — после подписи и по всем файлам каталога релиза
+(cd "$OUT" && sha256sum shav-"$VER".tar.gz signatures.db signatures.db.sha256 \
+  manifest.json inventory.txt > SHA256SUMS)
+for _sig in "$OUT"/*.sig; do
+  [ -f "$_sig" ] || continue
+  (cd "$OUT" && sha256sum "${_sig##*/}" >> SHA256SUMS)
+done
 echo "релиз shav $VER ($COMMIT) → $OUT; файлов в архиве: $NFILES"; ls -l "$OUT"
