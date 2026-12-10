@@ -8,8 +8,9 @@
 Сигнатурный антивирус для Linux: обход файловой системы, поиск по sha256/md5,
 байтовым и regex-сигнатурам, эвристики, карантин, журналы, отчёты, сеть для
 обновления базы и работы с открытыми источниками. Интерфейсы — CLI, TUI
-(curses) и GUI (GTK3). Всё написано на POSIX sh + Python 3 (stdlib) + Rust +
-C++17; ни одна часть не требует демона.
+(curses), GUI (GTK4 + libadwaita) и legacy-GUI (GTK3). Всё написано на POSIX sh
++ Python 3 (stdlib) + Rust + C++17; ни одна часть не требует демона (демон
+shavd — опциональный слой для истории вердиктов и фоновых операций).
 
 Принципы, которые стоит сохранять при изменениях:
 
@@ -22,7 +23,8 @@ C++17; ни одна часть не требует демона.
 4. **Формат базы — текст.** SQLite (`lib/dbstore.py`) — опция: C++-ядро и ядра
    Конструктора получают текстовую выгрузку `$DBFILE.txt`.
 5. **Никаких зависимостей сверх stdlib**, кроме rustc/g++ для пересборки ядер
-   и PyGObject для GUI.
+   и PyGObject + GTK4 + libadwaita для GUI (`install.sh --with-deps` ставит их
+   сам; без них работают CLI/TUI/ядра).
 
 ## 2. Структура репозитория
 
@@ -40,7 +42,14 @@ core-py/shav-core-py     ядро Python (скан по умолчанию, се
 core-rs/src/main.rs      ядро Rust (быстрый скан)
 core-cpp/core.cpp        ядро базы C++17
 tui/shav_tui.py          TUI на curses (только stdlib)
-gui/shav_gui.py          GTK3 GUI (PyGObject, работает через CLI)
+gui/                     GUI GTK4 + libadwaita:
+  gui/main.py            точка входа (Adw.Application, --smoke)
+  gui/window.py          ShavWindow: NavigationSplitView + Stack, 12 страниц
+  gui/backend.py         единственная связь с бэкендом (unix-socket shavd → CLI)
+  gui/widgets.py         фабрики виджетов (карточки, ColumnView, бейджи)
+  gui/styles.py          тёмная тема по умолчанию, CSS поверх libadwaita
+  gui/pages/             12 страниц (dashboard, scan, threats, ...)
+  gui/legacy/shav_gui.py старый GTK3 GUI (fallback при отсутствии GTK4)
 tools/coreforge.py       Конструктор ядер (py/rs/cpp, модули)
 tools/mkrelease.sh       каталог релиза (tar.gz, база, SHA256SUMS)
 tools/release_notes.sh   текст GitHub-релиза с инструкцией по запуску
@@ -60,7 +69,7 @@ docs/                    документация
 | `shav db ...` | C++-ядро (`info/add/verify/stats/delta/dedup`) или SQLite (`lib/dbstore.py`) по формату файла |
 | `shav net ...` | Python-ядро: `doctor`, `sources`, `update`, `fetch`, `build` |
 | `shav plugin ...` | связка: каталог, включение/выключение, доктор |
-| `shav tui` / `shav gui` | `exec python3 tui/shav_tui.py` / `gui/shav_gui.py` |
+| `shav tui` / `shav gui` | `exec python3 tui/shav_tui.py`; GUI: `python3 -m gui.main` (GTK4) или legacy `gui/legacy/shav_gui.py` (GTK3) |
 | `shav selftest` | self-тесты всех трёх ядер |
 | `shav doctor` | диагностика окружения |
 | `shav stats [--json]` | сводка: база, карантин, журнал |
@@ -174,8 +183,10 @@ API 2 — `shav_on <событие> <функция>`, события `init`, `s
 - **TUI** (`tui/shav_tui.py`): 19 экранов, 359 действий, 8 тем, палитра `^K`,
   статус-бар (ok/warn/err, формат базы, доступное обновление), живой скан,
   экспорт CSV/JSON/TXT/MD. Только stdlib + curses.
-- **GUI** (`gui/shav_gui.py`): GTK3/PyGObject, 8 экранов; своей логики скана
-  нет — вызывает CLI и разбирает вывод. Смоук: `--smoke --shots DIR` под Xvfb.
+- **GUI** (`gui/`): GTK4 + libadwaita, 12 страниц, тёмная тема; данные — только
+  через `gui/backend.py` (unix-socket shavd, fallback на CLI). legacy
+  `gui/legacy/shav_gui.py` — GTK3, 8 экранов, работает через CLI. Смоук:
+  `python3 -m gui.main --smoke` (или под Xvfb).
 
 Оба интерфейса читают `shav stats --json`, журнал и базу; действия выполняют
 через пускач, чтобы правила (карантин, плагины, отчёты) были едиными.

@@ -1,5 +1,24 @@
 # История изменений shav
 
+## 6.1.1 — 2026-12-10
+
+Патч-релиз: фиксы установки GUI и зависимостей, без изменений ядер
+(py 2.2.0, rs 0.5.1, cpp 0.5.1). Сводный issue: #28.
+
+- **install.sh** копирует весь пакет `gui/` (main.py, window.py, backend.py,
+  widgets.py, styles.py, protocol.py, pages/, legacy/) — раньше ставился
+  только один `gui/shav_gui.py`, и GTK4-GUI после установки не работал.
+- Добавлен `gui/__init__.py` (пакет для `python3 -m gui.main`).
+- `shav gui` выставляет `PYTHONPATH=$APP` — `-m gui.main` находит пакет
+  после установки; при отсутствии GUI подсказывает apt-пакеты.
+- `install.sh --with-deps` — автоматическая установка зависимостей GUI
+  через sudo (apt/pacman/dnf/zypper); без root — предупреждение и
+  продолжение установки.
+- Проверка зависимостей в `install.sh` и `shav doctor` переведена с GTK3
+  на GTK4 + libadwaita (GTK3 остаётся legacy-fallback).
+- `gui/styles.py:setup()` больше не падает без дисплея (headless/offscreen).
+- Обновлены README, docs/STRUCTURE, docs/DEVELOPERS.
+
 ## 6.1 — 2026-12-09
 
 Полноценный GUI на GTK4 + libadwaita (переход с GTK3), по пункту 5
@@ -22,6 +41,19 @@
 - **gui/legacy/shav_gui.py** — старый GTK3-интерфейс сохранён как fallback.
 - `shav gui` предпочитает GTK4, при отсутствии — GTK3 legacy.
 - Зависимости: `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`.
+
+### 6.1 (фиксы установки и зависимостей)
+
+- `install.sh` копирует **весь пакет** `gui/` (раньше — только `shav_gui.py`,
+  поэтому новый GUI не попадал в установку); legacy + `pages/` + `__init__.py`
+  тоже копируются.
+- `install.sh --with-deps` — установка зависимостей GUI через sudo
+  (apt/pacman/dnf/zypper); без root — понятное предупреждение.
+- Проверка зависимостей в `install.sh` и `shav doctor` — на GTK4 + libadwaita
+  (раньше GTK3), fallback на GTK3-legacy отмечен.
+- `shav gui` ставит `PYTHONPATH=$APP`, чтобы `python3 -m gui.main` находил
+  пакет после установки; сообщение об ошибке подсказывает пакеты для apt.
+- `gui/__init__.py` добавлен; `styles.setup()` больше не падает без дисплея.
 
 Название релиза: **6.1 (GUI GTK4)**. Ядра не менялись
 (py 2.2.0, rs 0.5.1, cpp 0.5.1); связка — 6.1.

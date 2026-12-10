@@ -1,29 +1,31 @@
 #!/usr/bin/env bash
-# install.sh 4.6.4 — интеграция shav в систему (Arch и любой Linux с systemd-user).
+# install.sh 6.1 — интеграция shav в систему (Arch и любой Linux с systemd-user).
 # По умолчанию — пользовательская установка в ~/.local, root не нужен.
 #
 #   ./install.sh                 пользовательская (~/.local)
 #   ./install.sh --system        общесистемная (/usr/local, нужен root)
 #   ./install.sh --prefix DIR    свой префикс
 #   ./install.sh --with-timer    включить еженедельный таймер сканов
+#   ./install.sh --with-deps     установить зависимости ядер/сети/GUI (нужен root)
 #   ./install.sh --no-build      не собирать ядра (уже собраны)
 #   ./install.sh --uninstall     удалить программу (данные остаются)
 #   ./install.sh --uninstall --purge-data   удалить и данные
 set -euo pipefail
 cd "$(dirname "$0")"
 
-MODE=user; PREFIX=""; WITH_TIMER=0; UNINSTALL=0; PURGE_DATA=0; NOBUILD=0; DCORE=""
+MODE=user; PREFIX=""; WITH_TIMER=0; UNINSTALL=0; PURGE_DATA=0; NOBUILD=0; DCORE=""; WITH_DEPS=0
 while [ $# -gt 0 ]; do
   case $1 in
     --user) MODE=user ;;
     --system) MODE=system ;;
     --prefix) [ $# -ge 2 ] || { echo "--prefix требует путь" >&2; exit 2; }; PREFIX=$2; shift ;;
     --with-timer) WITH_TIMER=1 ;;
+    --with-deps) WITH_DEPS=1 ;;
     --no-build) NOBUILD=1 ;;
     --default-core) [ $# -ge 2 ] || { echo "--default-core требует py|rs|custom:/путь" >&2; exit 2; }; DCORE=$2; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge-data) PURGE_DATA=1 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "неизвестный ключ: $1" >&2; exit 2 ;;
   esac
   shift
@@ -71,8 +73,35 @@ fi
 [ -x bin/shav-scan ] || echo "! bin/shav-scan не собран (нет rustc) — скан уйдёт на Python-ядро (медленнее)" >&2
 command -v python3 >/dev/null 2>&1 || echo "! python3 не найден — сеть (db update, update-check), подписи, TUI и GUI недоступны" >&2
 if command -v python3 >/dev/null 2>&1; then
-  python3 -c 'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null \
-    || echo "! GTK3/PyGObject не найден — GUI не запустится (python3-gi, gir1.2-gtk-3.0)" >&2
+  if "${PYTHON:-python3}" -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then
+    :
+  elif [ -f gui/legacy/shav_gui.py ] && "${PYTHON:-python3}" -c 'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null; then
+    echo "! GTK4/libadwaita не найден, но есть legacy-GUI на GTK3 — установите python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 (Debian/Ubuntu)" >&2
+  else
+    echo "! GTK4/PyGObject/libadwaita не найден — GUI не запустится." >&2
+    echo "  Установите: python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 (Debian/Ubuntu), python-gobject gtk4 libadwaita (Arch), python3-gobject gtk4 libadwaita (Fedora)" >&2
+  fi
+fi
+
+# --- --with-deps: установка системных зависимостей (нужен root/sudo)
+if [ "$WITH_DEPS" = 1 ]; then
+  echo "→ установка зависимостей..."
+  SUDO=""
+  if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then SUDO=sudo; fi
+  if [ "$(id -u)" != 0 ] && [ -z "$SUDO" ]; then
+    echo "! --with-deps требует root (sudo) — пропускаю установку зависимостей" >&2
+  elif command -v apt-get >/dev/null 2>&1; then
+    $SUDO apt-get update -y || true
+    $SUDO apt-get install -y python3 python3-pip python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 || true
+  elif command -v pacman >/dev/null 2>&1; then
+    $SUDO pacman -Sy --noconfirm python python-pip python-gobject gtk4 libadwaita || true
+  elif command -v dnf >/dev/null 2>&1; then
+    $SUDO dnf install -y python3 python3-pip python3-gobject gtk4 libadwaita || true
+  elif command -v zypper >/dev/null 2>&1; then
+    $SUDO zypper install -y python3 python3-pip python3-gobject gtk4 libadwaita || true
+  else
+    echo "! не удалось определить пакетный менеджер — установите зависимости вручную" >&2
+  fi
 fi
 
 find . -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || :
@@ -81,7 +110,14 @@ install -d "$APP/bin" "$APP/tui" "$APP/gui" "$BIN"
 install -m755 bin/shav-db bin/shav-scan bin/shav-core-py "$APP/bin/" 2>/dev/null || :
 cp -R lib conf db plugins "$APP/"
 install -m755 tui/shav_tui.py "$APP/tui/shav_tui.py"
-install -m755 gui/shav_gui.py "$APP/gui/shav_gui.py"
+# GUI: весь пакет GTK4 (main.py, window.py, widgets.py, styles.py, protocol.py,
+# backend.py, pages/) плюс legacy/shav_gui.py (GTK3 fallback)
+install -m755 gui/*.py "$APP/gui/" 2>/dev/null || :
+cp -R gui/pages "$APP/gui/" 2>/dev/null || :
+if [ -f gui/legacy/shav_gui.py ]; then
+  install -d "$APP/gui/legacy"
+  install -m755 gui/legacy/shav_gui.py "$APP/gui/legacy/shav_gui.py"
+fi
 # Конструктор ядер (shav forge) и исходники для него
 mkdir -p "$APP/tools" "$APP/forge/templates"
 [ -f tools/coreforge.py ] && install -m755 tools/coreforge.py "$APP/tools/"

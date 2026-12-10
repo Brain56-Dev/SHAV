@@ -38,6 +38,8 @@ SEV_PILL = {"critical": "pill pill-critical", "high": "pill pill-high",
 
 def setup():
     sm = Adw.StyleManager.get_default()
+    if sm is None:
+        return
     if DARK:
         sm.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
     else:
@@ -45,6 +47,9 @@ def setup():
 
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
     Gtk.StyleContext.add_provider_for_display(
-        Gdk.Display.get_default(), provider,
+        display, provider,
         Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

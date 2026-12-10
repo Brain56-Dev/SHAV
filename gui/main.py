@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# gui/main.py — точка входа GUI shav 6.1 (GTK4 + libadwaita).
+# gui/main.py — точка входа GUI shav 6.1.1 (GTK4 + libadwaita).
 import sys
 
 import gi
@@ -13,7 +13,7 @@ from .window import ShavWindow
 
 APP_ID = "dev.brain56.shav"
 APP_NAME = "shav"
-APP_VERSION = "6.1"
+APP_VERSION = "6.1.1"
 
 
 class ShavApplication(Adw.Application):
@@ -48,7 +48,15 @@ def main(argv=None):
             box.append(t)
             win.set_content(box)
             win.present()
-            GLib.timeout_add(300, app.quit)
+
+            def quit_app():
+                win.close()
+                a.quit()
+                return GLib.SOURCE_REMOVE
+
+            GLib.timeout_add(700, quit_app)
+            GLib.timeout_add_seconds(10, quit_app)  # страховка от зависания
+
         app.connect("activate", _smoke_activate)
         app.run()
         return 0
