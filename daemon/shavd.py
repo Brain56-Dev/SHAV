@@ -87,8 +87,13 @@ class Shavd:
         self.db_path = Path(db_path)
         self.socket_path = Path(socket_path)
         self.idle_sec = idle_sec
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            # #103: вместо трейсбека — понятная причина (нет /run/user/N и т.п.)
+            raise SystemExit(f"shavd: не создать каталог для базы/сокета "
+                             f"({self.socket_path.parent}): {e}")
         self.db = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -625,7 +630,14 @@ class Shavd:
         peer = writer.get_extra_info("peername")
         try:
             while True:
-                line = await asyncio.wait_for(reader.readline(), timeout=3600)
+                try:
+                    line = await asyncio.wait_for(reader.readline(), timeout=3600)
+                except (ValueError, asyncio.LimitOverrunError):
+                    # #110: строка длиннее лимита StreamReader (64 КиБ)
+                    self._send(writer, {"ok": False,
+                                        "error": "слишком длинный запрос"})
+                    await self._flush(writer)
+                    break
                 if not line:
                     break
                 self.last_activity = now()
