@@ -923,4 +923,81 @@ EL=$((T1 - T0))
 SHAV_DB="$T/p34-db" SHAV_STATE="$T/p34-state" ./shav daemon stop >/dev/null 2>&1 || true
 echo "   подъём serve-ядра: ${EL}с < 10с — ок"
 
+echo "== 35. аудит: крафтовые входы не роняют ядра, карантин и демон"
+P35="$T/p35"; mkdir -p "$P35"
+mkdir -p "$T/p35-db" "$T/p35-state"
+cp db/signatures.db "$T/p35-db/signatures.db"
+python3 - "$P35" <<'PYEOF35'
+import pathlib, struct, sys
+p = pathlib.Path(sys.argv[1])
+# ELF с phoff = usize::MAX — раньше валил rs-ядро (panic, код 101)
+h = bytearray(64); h[0:4] = b"\x7fELF"; h[4] = 2; h[5] = 1; h[6] = 1
+struct.pack_into("<H", h, 0x10, 2); struct.pack_into("<H", h, 0x12, 0x3e)
+struct.pack_into("<H", h, 0x36, 56); struct.pack_into("<H", h, 0x38, 2)
+struct.pack_into("<Q", h, 0x20, 0xFFFFFFFFFFFFFFFF)
+(p / "crash.elf").write_bytes(bytes(h))
+# база с глубокими скобками и с огромным повтором — раньше стек/память
+(p / "deep.db").write_text("R|" + "("*20000 + "a" + ")"*20000 + "|Deep|low\n")
+(p / "big.db").write_text("R|a{1,2000000}|Big|low\n")
+(p / "plain.txt").write_text("hello a world\n")
+PYEOF35
+if [ -x bin/shav-scan ]; then
+  rc=0; bin/shav-scan scan "$P35/crash.elf" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -lt 100 ] || fail "аудит: крафтовый ELF роняет rs-ядро (код $rc)"
+  rc=0; bin/shav-scan scan --db "$P35/deep.db" "$P35/plain.txt" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -lt 100 ] || fail "аудит: глубокая regex-база роняет rs (код $rc)"
+  rc=0; bin/shav-scan scan --db "$P35/big.db" "$P35/plain.txt" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -lt 100 ] || fail "аудит: повтор {m,n} роняет rs (код $rc)"
+fi
+rc=0; python3 core-py/shav-core-py scan --db "$P35/deep.db" "$P35/plain.txt" >/dev/null 2>&1 || rc=$?
+[ "$rc" -lt 100 ] || fail "аудит: глубокая regex-база роняет py (код $rc)"
+# старый 4-польный манифест карантина: дата не должна стать sha256
+QF="$T/p35-state/quarantine"; mkdir -p "$QF"
+printf 'oldid|/tmp/old.txt|EICAR|2026-12-10 21:02:20\n' > "$QF/manifest.db"
+printf 'x' > "$QF/oldid"
+TAB=$(printf '\t')
+_q=$(SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" ./shav quarantine list)
+printf '%s\n' "$_q" | grep -q "QITEM${TAB}oldid${TAB}/tmp/old.txt${TAB}EICAR${TAB}2026-12-10 21:02:20${TAB}" \
+  || fail "аудит: старый манифест разобран неверно: $_q"
+# reconcile --apply удаляет orphan-файл
+printf 'orphan' > "$QF/orphan.bin"
+SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+  ./shav quarantine reconcile --apply >/dev/null 2>&1 || :
+[ ! -e "$QF/orphan.bin" ] || fail "аудит: reconcile --apply не удалил orphan-файл"
+[ -e "$QF/oldid" ] || fail "аудит: reconcile --apply удалил файл с записью"
+# журналы с пробелом в пути
+mkdir -p "$T/p35 logs"
+printf '#1\n' > "$T/p35 logs/11122026-run1.log"
+printf '#2\n' > "$T/p35 logs/11122026-run2.log"
+[ "$(SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+       SHAV_LOGDIR="$T/p35 logs" ./shav logs list | grep -c 'run.*\.log')" = 2 ] \
+  || fail "аудит: logs list ломается на пути с пробелом"
+# help: фактическое ядро, GTK4 и новые команды
+SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+  ./shav help | grep -q 'GTK4' || fail "аудит: help не упоминает GTK4"
+SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+  ./shav help | grep -q 'diff-reports' || fail "аудит: help без diff-reports"
+# демон: слишком длинный запрос — JSON-ошибка, затем ping работает
+SK35="$T/p35-run/shav.sock"; mkdir -p "$T/p35-run"
+SHAVD_SOCKET="$SK35" SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+  PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "аудит: daemon start"
+_n=0; while [ ! -S "$SK35" ] && [ "$_n" -lt 40 ]; do _n=$((_n+1)); sleep 0.5; done
+SHAVD_SOCKET="$SK35" python3 - <<'PYEOF35D' || fail "аудит: длинный запрос к демону"
+import os, socket, sys
+sk = os.environ["SHAVD_SOCKET"]
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(20); c.connect(sk)
+c.sendall(b'{"cmd":"ping","pad":"' + b"x"*200000 + b'"}\n')
+resp = c.recv(4096).decode("utf-8", "replace")
+c.close()
+if '"error"' not in resp:
+    sys.exit("ожидали JSON-ошибку, получили: %r" % resp[:120])
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(20); c.connect(sk)
+c.sendall(b'{"cmd":"ping"}\n'); ok = c.recv(4096).decode("utf-8", "replace"); c.close()
+if '"ok": true' not in ok:
+    sys.exit("после длинного запроса ping не работает: %r" % ok[:120])
+PYEOF35D
+SHAVD_SOCKET="$SK35" SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$T/p35-state" \
+  ./shav daemon stop >/dev/null 2>&1 || :
+echo "   крафтовые ELF/regex, карантин, журналы, help и длинный запрос — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
