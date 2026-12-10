@@ -7,6 +7,9 @@ QU_MANIFEST="$QU_DIR/manifest.db"
 
 # qu_parse «id|оригинал|угроза|когда[|sha256]» -> qid/qorig/qsig/qwhen[/qhash].
 # Оригинал может содержать "|", поэтому поля справа отрезаются от конца строки.
+# Хэшем считается только ровно 64 hex-символа: старый 4-польный манифест
+# заканчивается датой («2026-12-10 …»), и две hex-цифры в начале не повод
+# принять дату за sha256 (#100).
 qu_parse() {
   qrow=$1
   qid=${qrow%%|*}
@@ -15,7 +18,11 @@ qu_parse() {
   qhash=""
   _tail=${qrest##*|}
   case $_tail in
-    [0-9a-f][0-9a-f]*) qhash=$_tail; qrest=${qrest%|*} ;;
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+      # кандидат — только если это ровно 64 hex-символа (страховка от даты)
+      case ${#_tail} in
+        64) case $_tail in *[!0-9a-f]*) ;; *) qhash=$_tail; qrest=${qrest%|*} ;; esac ;;
+      esac ;;
   esac
   qwhen=${qrest##*|}
   qrest=${qrest%|*}
@@ -153,13 +160,15 @@ cmd_quarantine() {
       echo "удалено из карантина: $id"
       ;;
     reconcile)
-      # #48: сверка реестра и хранилища. Только диагностика (dry-run),
-      # ничего не удаляет и не перемещает.
+      # #48/#101: сверка реестра и хранилища. Без --apply — только диагностика;
+      # с --apply удаляются orphan-файлы (файлы карантина без записи).
       _dry=1
       case " $* " in *" --apply "*) _dry=0 ;; esac
       [ -r "$QU_MANIFEST" ] && grep -q . "$QU_MANIFEST" || { echo "карантин пуст"; return 0; }
+      _ids="$QU_MANIFEST.ids"
+      awk -F'|' 'NF { print $1 }' "$QU_MANIFEST" > "$_ids" 2>/dev/null || :
       echo "reconcile: сверка $QU_MANIFEST и $QU_DIR"
-      _nd=0; _nm=0
+      _nd=0; _nm=0; _rmd=0
       while IFS= read -r row; do
         [ -n "$row" ] || continue
         qu_parse "$row" || continue
@@ -172,18 +181,27 @@ cmd_quarantine() {
         [ -e "$_f" ] || continue
         _b=$(basename -- "$_f")
         [ "$_b" = "manifest.db" ] && continue
-        # служебные файлы плагинов — не расхождения
-        case $_b in integrity.txt|registry.csv|*.tmp) continue ;; esac
-        if ! grep -qE "^${_b}\|" "$QU_MANIFEST" 2>/dev/null; then
+        # служебные файлы плагинов и наш список id — не расхождения
+        case $_b in integrity.txt|registry.csv|*.tmp|*.ids) continue ;; esac
+        # -F: имя файла не regex (символы [ * . в имени не должны трактоваться)
+        if ! grep -qxF -- "$_b" "$_ids" 2>/dev/null; then
           echo "  файл без записи: $_b"
           _nm=$((_nm+1))
+          if [ "$_dry" = 0 ]; then
+            rm -f -- "$_f" 2>/dev/null && _rmd=$((_rmd+1))
+          fi
         fi
       done
+      rm -f -- "$_ids" 2>/dev/null || :
       echo "итог: записей без файла — $_nd, файлов без записи — $_nm"
       if [ "$_dry" = 1 ]; then
-        echo "ничего не изменено (reconcile --apply выполнит чистку orphan-файлов)"
+        echo "ничего не изменено (reconcile --apply удалит orphan-файлы)"
+      else
+        echo "удалено orphan-файлов: $_rmd"
       fi
-      [ "$_nd" = 0 ] && [ "$_nm" = 0 ] || return 1
+      # 0 — расхождений нет или все orphan-файлы убраны; записи без файла — 1
+      [ "$_nd" = 0 ] || return 1
+      [ "$_nm" = 0 ] || [ "$_rmd" = "$_nm" ] || return 1
       ;;
     purge)
       rm -rf -- "$QU_DIR"

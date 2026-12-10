@@ -243,6 +243,12 @@ fn apply_quant(atom: Node, ch: &[char], pos: &mut usize) -> Result<Node, ParseEr
             }
             if *pos < ch.len() && ch[*pos] == '}' {
                 *pos += 1;
+                // лимиты повтора: {m,n} разворачивается в n инструкций, и база
+                // из сети с a{1,2000000} иначе съедает память/время.
+                // max == u32::MAX — это {m,} (без верхней границы), не предел.
+                if min > 4096 || (max != u32::MAX && max.saturating_sub(min) > 1024) {
+                    return Err(ParseErr("повтор {m,n} слишком большой".into()));
+                }
                 Ok(Node::Repeat { node: Box::new(atom), min, max })
             } else {
                 *pos = save;
@@ -468,8 +474,34 @@ fn compile_node(n: &Node, prog: &mut Vec<Inst>) {
     }
 }
 
+/// Максимальная глубина вложенности групп вне классов символов.
+/// Дешёвая проверка до рекурсивного разбора — защита от переполнения стека.
+fn nesting_depth(pat: &str) -> usize {
+    let mut depth = 0usize;
+    let mut max = 0usize;
+    let mut esc = false;
+    let mut cls = false;
+    for c in pat.chars() {
+        if esc { esc = false; continue; }
+        match c {
+            '\\' => esc = true,
+            '[' if !cls => cls = true,
+            ']' if cls => cls = false,
+            '(' if !cls => { depth += 1; if depth > max { max = depth; } }
+            ')' if !cls => { depth = depth.saturating_sub(1); }
+            _ => {}
+        }
+    }
+    max
+}
+
 impl Re {
     fn parse(pat: &str) -> Result<Re, String> {
+        // глубина вложенности ограничена: рекурсивный разбор и компиляция
+        // иначе взрывают стек на базе из сети/каталога источников
+        if nesting_depth(pat) > 64 {
+            return Err("слишком глубокая вложенность скобок (лимит 64)".into());
+        }
         let chars: Vec<char> = pat.chars().collect();
         let mut pos = 0usize;
         let alts = parse_alt(&chars, &mut pos).map_err(|e| e.0)?;
@@ -481,6 +513,10 @@ impl Re {
         // все ветки как одна группа
         let group = Node::Group(alts);
         compile_node(&group, &mut prog);
+        if prog.len() > 65536 {
+            return Err(format!("слишком большая программа ({} инструкций, лимит 65536)",
+                               prog.len()));
+        }
         prog.push(Inst::Match);
         Ok(Re { pre, prog })
     }
@@ -771,7 +807,10 @@ fn elf_wx(path: &str) -> Option<bool> {
     }
     if got < 52 || head[0..4] != [0x7f, b'E', b'L', b'F'] { return None; }
     let rd = |off: usize, len: usize| -> Option<u64> {
-        if off + len > got { return None; }
+        // checked_add: у крафтового заголовка off+len может переполнить usize,
+        // и без проверки чтение head[off+i] паникует (DoS на повреждённом файле)
+        let end = off.checked_add(len)?;
+        if end > got { return None; }
         let mut v: u64 = 0;
         for i in (0..len).rev() { v = (v << 8) | head[off + i] as u64; }
         Some(v)
@@ -784,9 +823,11 @@ fn elf_wx(path: &str) -> Option<bool> {
     };
     if phnum == 0 || phnum > 96 || phentsize == 0 { return None; }
     for i in 0..phnum {
-        let base = phoff as usize + i * phentsize;
+        // checked_*: переполнение адреса таблицы сегментов — не повод паниковать
+        let base = (phoff as usize).checked_add(i.checked_mul(phentsize)?)?;
         if rd(base, 4)? != 1 { continue; } // PT_LOAD
-        let flags = if is64 { rd(base + 4, 4)? } else { rd(base + 24, 4)? };
+        let flags = if is64 { rd(base.checked_add(4)?, 4)? }
+                    else { rd(base.checked_add(24)?, 4)? };
         if flags & 0x1 != 0 && flags & 0x2 != 0 { return Some(true); } // X и W
     }
     Some(false)
