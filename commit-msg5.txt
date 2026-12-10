@@ -1,5 +1,0 @@
-feat: P1-идеи #41,#50 — покрытие в JSON и предпросмотр restore
-
-- #41 report.awk: поле coverage {input, checked, skipped, errors}
-- #50 quarantine restore --dry-run: показывает целевой путь и конфликт,
-      ничего не пишет и не перемещает файл
