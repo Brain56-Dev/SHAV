@@ -93,6 +93,8 @@ END {
   printf "],"
   printf "\"scanned\":%d,\"skipped\":%d,\"threats\":%d,\"quarantined\":%d,\"errors\":%d,\"seconds\":%.3f,", \
     scanned, skipped, threats, nq, nerr, secs
+  printf "\"coverage\":{\"input\":%d,\"checked\":%d,\"skipped\":%d,\"errors\":%d},", \
+    np, scanned, skipped, nerr
   printf "\"by_severity\":{\"critical\":%d,\"high\":%d,\"medium\":%d,\"low\":%d},", \
     SV["critical"], SV["high"], SV["medium"], SV["low"]
   printf "\"findings\":["

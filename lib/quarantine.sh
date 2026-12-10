@@ -95,9 +95,10 @@ cmd_quarantine() {
       id=${2:-}
       [ -n "$id" ] || { echo "shav: quarantine restore: укажи id" >&2; return 2; }
       # #49: перед обычным восстановлением проверяем sha256 (кроме --force)
-      _force=0
+      _force=0; _dry=0
       case " $* " in *" --force "*) _force=1 ;; esac
-      if [ "$_force" = 0 ]; then
+      case " $* " in *" --dry-run "*) _dry=1 ;; esac
+      if [ "$_force" = 0 ] && [ "$_dry" = 0 ]; then
         _vrc=0; qu_verify "$id" || _vrc=$?
         case $_vrc in
           1) echo "shav: контрольная сумма не совпадает — файл повреждён; используй restore $id --force" >&2; return 1 ;;
@@ -116,6 +117,15 @@ cmd_quarantine() {
       mkdir -p -- "$(dirname -- "$orig")" 2>/dev/null || :
       dst=$orig; n=0
       while [ -e "$dst" ]; do n=$((n+1)); dst="$orig.restored$n"; done
+      # #50: предпросмотр — показываем целевой путь и конфликт, ничего не пишем
+      if [ "$_dry" = 1 ]; then
+        if [ "$dst" = "$orig" ]; then
+          echo "restore предпросмотр: $id → $orig (свободно)"
+        else
+          echo "restore предпросмотр: $id → $dst (исходный путь занят)"
+        fi
+        return 0
+      fi
       chmod 600 "$QU_DIR/$id" 2>/dev/null || :
       if mv -- "$QU_DIR/$id" "$dst"; then
         awk -F'|' -v i="$id" '$1 != i' "$QU_MANIFEST" > "$QU_MANIFEST.tmp" && mv -- "$QU_MANIFEST.tmp" "$QU_MANIFEST"
