@@ -833,7 +833,16 @@ P33="$T/p33"; mkdir -p "$P33"
 mkdir -p "$T/p33-db" "$T/p33-state"
 cp db/signatures.db "$T/p33-db/signatures.db"
 SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" ./shav daemon start >/dev/null 2>&1 || fail "6.0: daemon start"
-sleep 1
+# ждём готовность демона (сокет появляется после прогрева serve-ядра)
+OK=0
+for i in $(seq 1 40); do
+  if SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" \
+     ./shav daemon rpc '{"cmd":"ping"}' >/dev/null 2>&1; then
+    OK=1; break
+  fi
+  sleep 1
+done
+[ "$OK" = 1 ] || fail "6.0: демон не поднялся (секция 33)"
 SHAV_DB="$T/p33-db" SHAV_STATE="$T/p33-state" PATH="$PWD/bin:$PATH" python3 - <<'PYEOF33' || fail "6.0: p95 > 50мс"
 import json, os, socket, sys, time
 sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%s" % os.getuid()), "shav.sock")
