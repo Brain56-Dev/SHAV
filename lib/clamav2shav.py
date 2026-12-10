@@ -84,6 +84,7 @@ def convert(paths, sev):
 def main(argv):
     sev = "high"
     merge = False
+    dry = False
     paths = []
     i = 1
     while i < len(argv):
@@ -93,6 +94,9 @@ def main(argv):
             i += 2
         elif a == "--merge":
             merge = True
+            i += 1
+        elif a == "--dry-run":
+            dry = True
             i += 1
         elif a in ("-h", "--help"):
             print(__doc__)
@@ -110,6 +114,41 @@ def main(argv):
         print("clamav2shav: severity — low|medium|high|critical", file=sys.stderr)
         return 2
     out, n_hash, n_sig, skip = convert(paths, sev)
+    if dry:
+        # #45: предварительный отчёт без изменения активной базы
+        print(f"dry-run: пригодно {len(out)} (хэшей {n_hash}, regex {n_sig}), "
+              f"пропущено {skip}", file=sys.stderr)
+        if out:
+            print("примеры пригодных:", file=sys.stderr)
+            for l in out[:3]:
+                print(f"  {l}", file=sys.stderr)
+        if skip:
+            print("примеры пропущенных:", file=sys.stderr)
+            n = 0
+            for path in paths:
+                ext = os.path.splitext(path)[1].lower()
+                try:
+                    fh = open(path, encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                with fh:
+                    for raw in fh:
+                        line = raw.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        if ext in (".hsb", ".hdb") and (":" not in line or len(line.split(":")[0]) != 64):
+                            print(f"  {line[:80]!r}", file=sys.stderr)
+                            n += 1
+                        elif ext in (".ndb", ".nsb") and ":" in line:
+                            parts = line.split(":")
+                            if len(parts) >= 3 and not HEX_RE.match(parts[2].strip()):
+                                print(f"  {line[:80]!r}", file=sys.stderr)
+                                n += 1
+                        if n >= 3:
+                            break
+                if n >= 3:
+                    break
+        return 0
     if merge:
         dbdir = os.environ.get("SHAV_DB")
         if not dbdir:

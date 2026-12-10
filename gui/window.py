@@ -155,3 +155,86 @@ class ShavWindow(Adw.ApplicationWindow):
         sm.set_color_scheme(
             Adw.ColorScheme.FORCE_LIGHT
             if sm.is_dark() else Adw.ColorScheme.FORCE_DARK)
+
+    # #57: локальный поиск страниц (Ctrl+F). Только переходы и безопасные
+    # операции чтения; выбор страницы сам по себе ничего не перемещает.
+    def search_actions(self):
+        def clear_children(box):
+            if hasattr(box, "remove_all"):
+                try:
+                    box.remove_all()
+                    return
+                except Exception:
+                    pass
+            child = box.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                box.remove(child)
+                child = nxt
+
+        win = Gtk.Window(transient_for=self.get_root(), modal=True,
+                         default_width=420, default_height=320)
+        win.set_title("Поиск действий")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                      margin_top=12, margin_bottom=12,
+                      margin_start=12, margin_end=12)
+        entry = Gtk.SearchEntry(placeholder_text="наприм. карантин, журнал, база")
+        box.append(entry)
+        lst = Gtk.ListBox()
+        lst.get_style_context().add_class("boxed-list")
+        row_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        nres = Gtk.Label(label="", xalign=0.0, margin_top=4)
+        row_box.append(lst)
+        row_box.append(nres)
+        box.append(row_box)
+
+        def populate(text):
+            clear_children(lst)
+            t = (text or "").strip().lower()
+            found = 0
+            for _title, name, _icon, _cls in APP_ROWS:
+                if t and t not in _title.lower() and t not in name:
+                    continue
+                r = Gtk.ListBoxRow()
+                r.set_child(Gtk.Label(label=_title, xalign=0.0, margin_top=6,
+                                      margin_bottom=6, margin_start=10, margin_end=10))
+                r.set_name(name)
+                lst.append(r)
+                found += 1
+            nres.set_text("%d страниц" % found if found else "ничего не найдено")
+            return found
+
+        def on_activate(_e):
+            row = lst.get_selected_row()
+            if row is not None:
+                self.go_page(row.get_name())
+                win.close()
+
+        def on_row_activated(_l, row):
+            self.go_page(row.get_name())
+            win.close()
+
+        entry.connect("search-changed", lambda e: populate(e.get_text()))
+        entry.connect("activate", on_activate)
+        lst.connect("row-activated", on_row_activated)
+        populate("")
+        win.set_child(box)
+        win.present()
+        entry.grab_focus()
+
+    def go_page(self, name):
+        if name in self.pages:
+            self.stack.set_visible_child_name(name)
+            idx = list(self.pages).index(name)
+            row = self.listbox.get_row_at_index(idx)
+            if row is not None:
+                try:
+                    self.listbox.select_row(row)
+                except Exception:
+                    pass
+            page = self.pages.get(name)
+            if page is not None and hasattr(page, "refresh"):
+                try:
+                    page.refresh()
+                except Exception:
+                    pass

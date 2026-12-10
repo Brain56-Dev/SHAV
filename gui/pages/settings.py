@@ -25,7 +25,8 @@ class SettingsPage(Gtk.Box):
 
     def refresh(self):
         clear_listbox(self.list)
-        conf = self.backend.conf_list()
+        self._current = self.backend.conf_list()
+        conf = self._current
         if not conf:
             self.list.append(Gtk.Label(label="конфигурация пуста",
                                        margin_top=10, margin_bottom=10))
@@ -44,12 +45,46 @@ class SettingsPage(Gtk.Box):
             row.set_child(box)
             self.list.append(row)
 
-    def _save(self, _b=None):
-        ok = 0
+    def _diff(self):
+        """#56: черновик изменений: список ключей, которые изменятся."""
+        diff = []
         for k, ent in self._entries.items():
-            rc, out, err = self.backend.conf_set(k, ent.get_text())
+            new = ent.get_text()
+            old = self._current.get(k, "")
+            if str(new) != str(old):
+                diff.append((k, old, new))
+        return diff
+
+    def _save(self, _b=None):
+        diff = self._diff()
+        if not diff:
+            win = self.get_root()
+            if hasattr(win, "toast"):
+                win.toast("изменений нет")
+            return
+        # показываем diff и просим подтверждения — применяется только после
+        lines = "\n".join("  %s: «%s» → «%s»" % (k, o, n) for k, o, n in diff)
+        dlg = Gtk.AlertDialog(
+            message="Сохранить настройки?",
+            detail="Будут изменены %d ключей:\n%s" % (len(diff), lines),
+            buttons=["Отмена", "Сохранить"],
+            default_button=0, cancel_button=0)
+        dlg.choose(self.get_root(), None, self._on_save_confirm)
+
+    def _on_save_confirm(self, dlg, result):
+        try:
+            btn = dlg.choose_finish(result)
+        except Exception:
+            return
+        if btn != 1:
+            return
+        diff = self._diff()
+        ok = 0
+        for k, _o, n in diff:
+            rc, out, err = self.backend.conf_set(k, n)
             if rc == 0:
                 ok += 1
+        self._current = self.backend.conf_list()
         win = self.get_root()
         if hasattr(win, "toast"):
             win.toast("настройки сохранены (%d)" % ok)

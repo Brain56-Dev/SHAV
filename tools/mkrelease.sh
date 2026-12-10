@@ -10,21 +10,59 @@ BASE=${SHAV_BASE_URL:-https://github.com/OWNER/shav/releases/latest/download}
 OUT=${1:-$ROOT/dist}
 rm -rf "$OUT"; mkdir -p "$OUT"
 PARENT=$(dirname "$ROOT"); NAME=$(basename "$ROOT")
-tar czf "$OUT/shav-$VER.tar.gz" --exclude="$NAME/dist" --exclude="$NAME/.git" --exclude='__pycache__' -C "$PARENT" "$NAME"
+
+# #65: воспроизводимый исходный архив.
+# Пакyем только отслеживаемые git-файлы (незакоммиченный мусор не попадает),
+# нормализуем mtime, владельца и режимы, чтобы два снимка давали один хэш.
+COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
+TMP=$(mktemp -d)
+trap 'rm -rf -- "$TMP"' EXIT INT TERM
+ARCHIVE_LIST_FILE="$TMP/files.txt"
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git -C "$ROOT" ls-files > "$ARCHIVE_LIST_FILE"
+else
+  # вне git: явный список каталогов, исключая мусор рабочей копии
+  (cd "$ROOT" && find bin lib conf db plugins gui tui daemon systemd tools tests \
+    -type f -not -path '*/__pycache__/*' -not -path '*/dist/*' \
+    | sort) > "$ARCHIVE_LIST_FILE"
+  printf '%s\n' shav shav-tui shav-gui install.sh build.sh PKGBUILD README.md CHANGELOG.md LICENSE .dbsrc >> "$ARCHIVE_LIST_FILE"
+fi
+# копируем по списку в чистый каталог и пакyем его — так tar не несёт
+# временных меток рабочей копии
+SRCROOT="$TMP/src"
+mkdir -p "$SRCROOT"
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  [ -f "$ROOT/$f" ] || continue
+  mkdir -p "$SRCROOT/$(dirname "$f")"
+  cp -a "$ROOT/$f" "$SRCROOT/$f"
+done < "$ARCHIVE_LIST_FILE"
+# нормализация: единые mtime и владелец
+find "$SRCROOT" -exec touch -t 198001010000 {} + 2>/dev/null || :
+tar --sort=name --mtime='1980-01-01' --owner=0 --group=0 --numeric-owner \
+  -czf "$OUT/shav-$VER.tar.gz" -C "$SRCROOT" .
 cp "$ROOT/db/signatures.db" "$OUT/signatures.db"
 DBSHA=$(sha256sum "$OUT/signatures.db" | cut -d' ' -f1)
 printf '%s\n' "$DBSHA" > "$OUT/signatures.db.sha256"
 ARSHA=$(sha256sum "$OUT/shav-$VER.tar.gz" | cut -d' ' -f1)
+
+# #65: машиночитаемый инвентарь содержимого архива
+tar -tzf "$OUT/shav-$VER.tar.gz" | sort > "$OUT/inventory.txt"
+NFILES=$(wc -l < "$OUT/inventory.txt" | tr -d ' ')
 cat > "$OUT/manifest.json" <<JSON
 {
   "name": "shav",
   "version": "$VER",
+  "commit": "$COMMIT",
   "archive": "$BASE/shav-$VER.tar.gz",
   "archive_sha256": "$ARSHA",
   "db_url": "$BASE/signatures.db",
   "db_sha256_url": "$BASE/signatures.db.sha256",
-  "db_sha256": "$DBSHA"
+  "db_sha256": "$DBSHA",
+  "files": $NFILES,
+  "inventory": "$BASE/inventory.txt",
+  "reproducible": true
 }
 JSON
-(cd "$OUT" && sha256sum shav-"$VER".tar.gz signatures.db signatures.db.sha256 manifest.json > SHA256SUMS)
-echo "релиз shav $VER → $OUT"; ls -l "$OUT"
+(cd "$OUT" && sha256sum shav-"$VER".tar.gz signatures.db signatures.db.sha256 manifest.json inventory.txt > SHA256SUMS)
+echo "релиз shav $VER ($COMMIT) → $OUT; файлов в архиве: $NFILES"; ls -l "$OUT"

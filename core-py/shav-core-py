@@ -380,6 +380,13 @@ class Options:
             self.regex_bytes = int(conf_get(conf, "regex_max_kb", "512")) * 1024
         except ValueError:
             self.regex_bytes = 512 * 1024
+        # #42: суммарный бюджет распакованных байт архивов на одну задачу
+        try:
+            self.arc_max_bytes = int(conf_get(conf, "scan_archives_mb", "1024")) * 1024 * 1024
+        except ValueError:
+            self.arc_max_bytes = 1024 * 1024 * 1024
+        self.arc_used = 0            # уже распаковано в этой задаче
+        self.arc_breached = False    # бюджет исчерпан
         # эвристики: строка из conf/ключа --heur, 'none' выключает всё
         heur = conf_get(conf, "scan_heuristics", "entropy,elf,zip,tar,dbl")
         self.heur = {h.strip() for h in heur.split(",") if h.strip()} \
@@ -418,7 +425,10 @@ class Options:
         return conn
 
     def cache_key(self, md):
-        return f"{md.st_dev}:{md.st_ino}:{md.st_size}:{md.st_mtime_ns}:{self.dbsha[:16]}"
+        # #43: префикс версии формата кэша — старые записи (vc1) не выдаются
+        # за свежие после обновления формата.
+        return (f"vc2:{md.st_dev}:{md.st_ino}:{md.st_size}:{md.st_mtime_ns}:"
+                f"{self.dbsha[:16]}:{','.join(sorted(self.heur))}")
 
     def cache_get(self, key):
         c = self.cache_conn()
@@ -517,6 +527,8 @@ class Stats:
         self.scanned = 0
         self.skipped = 0
         self.threats = 0
+        self.cache_hits = 0
+        self.cache_misses = 0
 
 
 def qmove(path, o):
@@ -756,6 +768,16 @@ def scan_zip(path, db, o, st, depth=1, data=None, label_prefix=""):
             for info in infos:
                 if info.is_dir():
                     continue
+                # #42: суммарный бюджет распакованных байт
+                if not o.arc_breached and o.arc_used + info.file_size > o.arc_max_bytes:
+                    o.arc_breached = True
+                    emit_threat(f"zip://{path}", "Archive.Limit", "medium",
+                                "heuristic", "общий бюджет распаковки исчерпан")
+                    st.threats += 1
+                o.arc_used += info.file_size
+                if o.arc_breached:
+                    st.skipped += 1
+                    continue
                 try:
                     with z.open(info) as f:
                         member = f.read(min(info.file_size, o.regex_bytes, 8 * 1024 * 1024))
@@ -781,6 +803,16 @@ def scan_tar(path, db, o, st, depth=1):
         with tarfile.open(path, "r:*") as t:
             for m in t:
                 if not m.isfile():
+                    continue
+                # #42: суммарный бюджет распакованных байт
+                if not o.arc_breached and o.arc_used + m.size > o.arc_max_bytes:
+                    o.arc_breached = True
+                    emit_threat(f"tar://{path}", "Archive.Limit", "medium",
+                                "heuristic", "общий бюджет распаковки исчерпан")
+                    st.threats += 1
+                o.arc_used += m.size
+                if o.arc_breached:
+                    st.skipped += 1
                     continue
                 try:
                     f = t.extractfile(m)
@@ -836,11 +868,13 @@ def scan_file(path, db, o, st):
         cached = o.cache_get(ckey)
         if cached is not None:
             _hexd, finds = cached
+            st.cache_hits += 1
             st.scanned += 1
             for name, sev, typ, det in finds:
                 emit_threat(path, name, sev, typ, det)
             st.threats += len(finds)
             return
+        st.cache_misses += 1
 
     hexd, findings = check_signatures(path, size, db, o)
     if hexd is None:
@@ -989,6 +1023,8 @@ def run_scan(mode, args):
                 st.scanned += part.scanned
                 st.skipped += part.skipped
                 st.threats += part.threats
+                st.cache_hits += part.cache_hits
+                st.cache_misses += part.cache_misses
         OUT.sort()
         for line in OUT:
             print(line)

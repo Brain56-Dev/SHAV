@@ -1,0 +1,16 @@
+[Unit]
+Description=shav daemon (shavd) — unix-socket, история вердиктов
+After=default.target
+
+[Service]
+Type=simple
+# опциональный user-юнит демона (#39); конфликтов с ручным запуском нет:
+# ручная команда shav daemon start не стартует второй экземпляр, если сокет занят
+ExecStart=__BIN__ daemon start
+ExecStop=__BIN__ daemon stop
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target

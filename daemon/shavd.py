@@ -36,8 +36,11 @@ from pathlib import Path
 VERSION = "6.1"
 PROTOCOL = 1
 CAPS = ["scan", "stats", "history", "events", "subscribe", "action",
-        "task_submit", "task_list", "task_get", "task_cancel", "shutdown"]
+        "task_submit", "task_list", "task_get", "task_cancel", "shutdown",
+        "history_cleanup", "history_path_mode"]
 
+# #62: режим хранения путей в истории: full | basename | none.
+HISTORY_PATH_MODE = os.environ.get("SHAV_HISTORY_PATH", "full")
 DEFAULT_RUNTIME = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DEFAULT_STATE = os.environ.get("SHAV_STATE", str(Path.home() / ".local/state/shav"))
 
@@ -192,6 +195,7 @@ class Shavd:
 
     def record_verdict(self, sha256, path, engine, verdict, score=0, signatures=None):
         ts = now()
+        path = self._store_path(path)
         self.db.execute(
             "INSERT INTO verdicts(sha256, ts, path, engine, verdict, score, signatures) "
             "VALUES(?,?,?,?,?,?,?)",
@@ -206,6 +210,43 @@ class Shavd:
         self._record_event("verdict", {"sha256": sha256, "path": path, "engine": engine,
                                        "verdict": verdict, "score": score})
         self.last_activity = now()
+
+    def _store_path(self, path):
+        """#62: применяет режим хранения путей (full | basename | none)."""
+        if not path:
+            return ""
+        mode = HISTORY_PATH_MODE
+        if mode == "none":
+            return ""
+        if mode == "basename":
+            return os.path.basename(str(path).rstrip("/")) or str(path)
+        return str(path)
+
+    def history_path_mode(self):
+        return {"mode": HISTORY_PATH_MODE}
+
+    def history_cleanup(self, events_days=0, verdicts_days=0, dry=True):
+        """#60: политика хранения истории. Возвращает, сколько строк
+        было бы/будет удалено. Карантин не трогаем."""
+        n_events = n_verdicts = 0
+        try:
+            if events_days and events_days > 0:
+                cut = now() - events_days * 86400
+                n_events = self.db.execute(
+                    "SELECT COUNT(*) FROM events WHERE ts < ?", (cut,)).fetchone()[0]
+                if not dry:
+                    self.db.execute("DELETE FROM events WHERE ts < ?", (cut,))
+            if verdicts_days and verdicts_days > 0:
+                cut = now() - verdicts_days * 86400
+                n_verdicts = self.db.execute(
+                    "SELECT COUNT(*) FROM verdicts WHERE ts < ?", (cut,)).fetchone()[0]
+                if not dry:
+                    self.db.execute("DELETE FROM verdicts WHERE ts < ?", (cut,))
+            self.db.commit()
+        except sqlite3.Error:
+            self.db.rollback()
+            raise
+        return {"events": n_events, "verdicts": n_verdicts}
 
     def record_action(self, act, target_id=None):
         return self._record_event("action", {"act": act, "target": target_id})
@@ -222,9 +263,34 @@ class Shavd:
         except (ConnectionError, BrokenPipeError):
             self.clients.discard(writer)
 
-    async def _subscribe(self, reader, writer):
+    async def _subscribe(self, reader, writer, after_id=0):
+        # #38: переподключение с курсором — сначала дочитываем пропущенные
+        # события из БД, затем подписываемся на живые
         self.clients.add(writer)
-        self._send(writer, {"ok": True, "subscribed": True, "version": VERSION})
+        missed = []
+        if after_id and after_id > 0:
+            try:
+                rows = self.db.execute(
+                    "SELECT id, ts, kind, payload FROM events WHERE id > ? "
+                    "ORDER BY id LIMIT 1000", (int(after_id),)).fetchall()
+                for r in rows:
+                    ev = {"ev": r["kind"], "ts": r["ts"], "id": r["id"]}
+                    try:
+                        pl = json.loads(r["payload"])
+                    except (ValueError, TypeError):
+                        pl = None
+                    if isinstance(pl, dict):
+                        ev.update(pl)
+                    elif pl is not None:
+                        ev["payload"] = pl
+                    missed.append(ev)
+            except (ValueError, TypeError, sqlite3.Error):
+                missed = []
+        self._send(writer, {"ok": True, "subscribed": True, "version": VERSION,
+                            "after_id": after_id, "missed": len(missed),
+                            "gap": bool(after_id and missed)})
+        for ev in missed:
+            self._send(writer, ev)
 
     def _history(self, sha256):
         if not sha256 or len(sha256) not in (32, 40, 64):
@@ -332,13 +398,32 @@ class Shavd:
 
     async def _task_runner(self, tid, path, engine):
         """#34: выполняет фоновую задачу (минимальная версия — через _scan)
-        и фиксирует результат в self.tasks/событиях."""
+        и фиксирует результат в self.tasks/событиях.
+        #36: периодически шлём живой прогресс по ID задачи."""
+        t0 = now()
         try:
-            resp = await self._scan({"path": path, "opts": {"engine": engine}}, None)
+            scan_task = asyncio.create_task(
+                self._scan({"path": path, "opts": {"engine": engine}}, None))
+            # ограниченная по частоте трансляция прогресса (раз в секунду),
+            # пока задача не завершилась
+            while not scan_task.done():
+                if self.tasks.get(tid, {}).get("status") == "cancelled":
+                    scan_task.cancel()
+                    return
+                try:
+                    await asyncio.wait_for(asyncio.shield(scan_task), 1.0)
+                    break
+                except asyncio.TimeoutError:
+                    self._record_event("task_progress", {
+                        "task_id": tid, "status": "running",
+                        "elapsed": round(now() - t0, 1)})
+            resp = scan_task.result()
             # #35: если задачу успели отменить — не засчитываем как завершённую
             if self.tasks.get(tid, {}).get("status") == "cancelled":
                 return
             self._task_finish(tid, report=resp.get("report", resp))
+        except asyncio.CancelledError:
+            return
         except Exception as e:
             if tid in self.tasks:
                 self.tasks[tid]["status"] = "error"
@@ -358,13 +443,16 @@ class Shavd:
 
     async def _scan(self, payload, writer):
         """Scan через serve-ядро py (6.0-beta): демон держит ядро одним
-        процессом, повторный скан быстрее (кэш вердиктов + без старта)."""
+        процессом, повторный скан быстрее (кэш вердиктов + без старта).
+        #47: в отчёт добавляется db_revision — снимок ревизии базы на старте
+        задачи."""
         path = str(payload.get("path", ""))
         if not path:
             return {"error": "нет path"}
         opts = payload.get("opts", {}) or {}
         engine = opts.get("engine", os.environ.get("SHAV_ENGINE", "py"))
-        self._record_event("scan", {"path": path, "engine": engine})
+        rev = self._db_rev()
+        self._record_event("scan", {"path": path, "engine": engine, "db_revision": rev})
         if engine != "py":
             # rсовый serve-режим ещё не готов: fallback на CLI-скан
             proc = await asyncio.create_subprocess_exec(
@@ -387,7 +475,7 @@ class Shavd:
                 self.record_verdict(sha, fpath, engine, "threat", 0,
                                     [name] if name else None)
             self._record_event("done", {"report": report})
-            return {"ok": True, "report": report, "engine": engine}
+            return {"ok": True, "report": report, "engine": engine, "db_revision": rev}
         # py: через serve-процесс (держим его живым)
         proc = await self._serve()
         if proc.stdin is None or proc.stdout is None:
@@ -424,7 +512,14 @@ class Shavd:
             self.record_verdict(sha, fpath, "py", "threat", 0,
                                 [name] if name else None)
         self._record_event("done", {"report": resp})
-        return {"ok": True, "report": resp, "engine": "py"}
+        return {"ok": True, "report": resp, "engine": "py", "db_revision": rev}
+
+    def _db_rev(self, dbfile=None):
+        """#47: короткая ревизия активной базы (8 hex sha256)."""
+        db = dbfile or os.environ.get("SHAV_DB", "")
+        path = str(Path(db) / "signatures.db") if db else ""
+        h = self._sha256_file(path)
+        return h[:16] if h else ""
 
     @staticmethod
     def _sha256_file(path):
@@ -546,11 +641,22 @@ class Shavd:
                                             "proto": PROTOCOL, "caps": CAPS,
                                             "pid": os.getpid(), "started": self._started})
                     elif cmd == "subscribe":
-                        await self._subscribe(reader, writer)
+                        await self._subscribe(reader, writer, after_id=req.get("after_id", 0))
                     elif cmd == "stats":
                         self._send(writer, {"ok": True, "stats": self._stats()})
                     elif cmd == "history":
                         self._send(writer, {"ok": True, "history": self._history(str(req.get("sha256", "")))})
+                    elif cmd == "history_path_mode":
+                        self._send(writer, {"ok": True, **self.history_path_mode()})
+                    elif cmd == "history_cleanup":
+                        try:
+                            ev_days = int(req.get("events_days", 0) or 0)
+                            ve_days = int(req.get("verdicts_days", 0) or 0)
+                            dry = bool(req.get("dry", True))
+                            res = self.history_cleanup(ev_days, ve_days, dry=dry)
+                            self._send(writer, {"ok": True, "dry": dry, **res})
+                        except (ValueError, TypeError):
+                            self._send(writer, {"ok": False, "error": "нужны числа events_days/verdicts_days"})
                     elif cmd == "events":
                         limit = max(1, min(int(req.get("limit", 100)), 1000))
                         rows = self.db.execute(
