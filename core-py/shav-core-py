@@ -152,7 +152,9 @@ class Sig:
             try:
                 self.rx = re.compile(posix_to_py(value),
                                      re.IGNORECASE | re.MULTILINE)
-            except re.error:
+            except (re.error, RecursionError):
+                # RecursionError: база из сети с ((((...)))) глубиной в тысячи
+                # иначе роняет весь скан — такая сигнатура просто пропускается
                 self.rx = None
 
 
