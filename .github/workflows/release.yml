@@ -5,8 +5,21 @@ on:
 permissions:
   contents: write
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка и самотест
+        run: |
+          bash build.sh
+          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st ./shav selftest
+      - name: Полный тест-сьют
+        run: bash tests/test_all.sh
+        env:
+          CI: "1"
   release:
     runs-on: ubuntu-latest
+    needs: test
     steps:
       - uses: actions/checkout@v4
       - name: Сборка и самотест

@@ -109,6 +109,10 @@ echo "→ файлы: $APP"
 install -d "$APP/bin" "$APP/tui" "$APP/gui" "$BIN"
 install -m755 bin/shav-db bin/shav-scan bin/shav-core-py "$APP/bin/" 2>/dev/null || :
 cp -R lib conf db plugins "$APP/"
+install -d "$APP/daemon"
+if [ -f daemon/shavd.py ]; then
+  install -m755 daemon/shavd.py "$APP/daemon/shavd.py"
+fi
 install -m755 tui/shav_tui.py "$APP/tui/shav_tui.py"
 # GUI: весь пакет GTK4 (main.py, window.py, widgets.py, styles.py, protocol.py,
 # backend.py, pages/) плюс legacy/shav_gui.py (GTK3 fallback)
@@ -159,9 +163,12 @@ StartupNotify=true
 DESKTOP
 chmod 644 "$DDIR/shav.desktop"
 # рабочий стол: ярлык с правом запуска (XFCE требует и trusted-метаданные)
-DESK=$(xdg-user-dir DESKTOP 2>/dev/null || true)
-if [ -z "$DESK" ]; then
-  DESK=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"/\1/p' "$HOME/.config/user-dirs.dirs" 2>/dev/null | head -1)
+DESK=""
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  DESK=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+fi
+if [ -z "$DESK" ] && [ -f "$HOME/.config/user-dirs.dirs" ]; then
+  DESK=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"/\1/p' "$HOME/.config/user-dirs.dirs" 2>/dev/null | head -1 || true)
 fi
 DESK=${DESK:-$HOME/Desktop}
 [ "$DESK" = "$HOME" ] && DESK=$HOME/Desktop

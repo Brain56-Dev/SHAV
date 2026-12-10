@@ -962,12 +962,15 @@ def run_scan(mode, args):
             o.state = {}
         o.new_state = {}
     files = []
+    missing = 0
     for p in paths:
         if mode == "check":
             files.append(p)
             continue
         if not os.path.exists(p):
             err(f"путь не найден, пропускаю: {p}")
+            print(f"ERR\tпуть не найден: {p}")
+            missing += 1
             continue
         files.extend(iter_files(p))
     if o.max_files and len(files) > o.max_files:
@@ -1009,6 +1012,8 @@ def run_scan(mode, args):
           f"threats={st.threats}\tseconds={secs:.4f}\tcore=py")
     if st.threats > 0:
         rc = 1
+    if missing and st.scanned == 0:
+        rc = 4
     sys.exit(rc)
 
 

@@ -138,21 +138,107 @@ class Backend:
         return data.get("history") if kind == "proto" else {}
 
     def scan(self, path, engine="py", cb=None):
-        """Скан через демон (serve) или CLI. Результат — в callback(rc, report_dict)."""
+        """Скан через демон (serve) или CLI. Результат — в callback(rc, report_dict).
+        Нормализованный отчёт: один тип результата с фактическим движком,
+        счётчиками, находками, списком ошибок и состоянием ошибки.
+        rc — код скана (1 при находке, 4 при непроверенных путях, 2 при ошибке RPC/CLI)."""
         def job():
             try:
                 resp = self._rpc({"cmd": "scan", "path": path,
                                   "opts": {"engine": engine}}, timeout=600)
-                GLib.idle_add(cb, 0, resp)
+                report = self._normalize_proto_scan(resp)
+                GLib.idle_add(cb, report.get("rc", 0), report)
             except Exception:
                 rc, out, err = self._cli(["scan", path, "--json"], timeout=600)
                 report = {}
                 try:
                     report = json.loads(out)
                 except Exception:
-                    pass
-                GLib.idle_add(cb, rc, report)
+                    report = {}
+                report["_rc_process"] = rc
+                report["_err"] = err.strip()
+                norm = self._normalize_report(report)
+                GLib.idle_add(cb, norm.get("rc", 0), norm)
         threading.Thread(target=job, daemon=True).start()
+
+    @staticmethod
+    def _num(v, default=0):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            try:
+                return int(float(v))
+            except (TypeError, ValueError):
+                return default
+
+    @classmethod
+    def _normalize_report(cls, report):
+        if not isinstance(report, dict):
+            report = {}
+        findings = report.get("findings") or []
+        if not isinstance(findings, list):
+            findings = []
+        by_sev = report.get("by_severity") or {}
+        if not isinstance(by_sev, dict):
+            by_sev = {}
+        errs = report.get("errors", 0)
+        errs = cls._num(errs) if errs is not None else 0
+        threat_count = cls._num(report.get("threats"), len(findings) if findings else 0)
+        scanned = cls._num(report.get("scanned"), 0)
+        skipped = cls._num(report.get("skipped"), 0)
+        processed_err = bool(report.get("_err")) or bool(report.get("_rc_process") not in (0, None) and threat_count == 0 and scanned == 0)
+        rc = report.get("rc")
+        if rc is None:
+            rc_proc = report.get("_rc_process")
+            if rc_proc in (0, None) and threat_count == 0 and errs == 0 and not processed_err:
+                rc = 0
+            elif threat_count > 0:
+                rc = 1
+            elif errs > 0 or processed_err:
+                rc = 4
+            else:
+                rc = 0
+        return {
+            "rc": rc,
+            "ok": (threat_count == 0 and errs == 0 and not processed_err),
+            "engine": report.get("core") or "py",
+            "scanned": scanned,
+            "skipped": skipped,
+            "threats": threat_count,
+            "errors": errs,
+            "quarantined": cls._num(report.get("quarantined"), 0),
+            "seconds": report.get("seconds", 0),
+            "by_severity": by_sev,
+            "findings": findings,
+            "errmsg": report.get("_err") or "",
+        }
+
+    @classmethod
+    def _normalize_proto_scan(cls, resp):
+        """Ответ демона оборачивает отчёт ядра в report: {rc, stats, findings}."""
+        if not isinstance(resp, dict):
+            return {"rc": 2, "ok": False, "errmsg": "пустой ответ демона",
+                    "engine": "py", "scanned": 0, "skipped": 0, "threats": 0,
+                    "errors": 0, "quarantined": 0, "seconds": 0,
+                    "by_severity": {}, "findings": []}
+        inner = resp.get("report")
+        if not isinstance(inner, dict):
+            inner = {}
+        report = dict(inner)
+        stats = report.get("stats") or {}
+        if isinstance(stats, dict):
+            report.setdefault("scanned", stats.get("scanned"))
+            report.setdefault("skipped", stats.get("skipped"))
+            report.setdefault("threats", stats.get("threats"))
+        norm = cls._normalize_report(report)
+        if resp.get("ok") is False and norm.get("rc") == 0:
+            norm["rc"] = 2
+            norm["ok"] = False
+            norm["errmsg"] = resp.get("error") or norm.get("errmsg") or "демон вернул ошибку"
+        if norm["rc"] == 0 and norm.get("findings"):
+            norm["rc"] = 1
+            norm["ok"] = False
+        return norm
 
     def action(self, act, target):
         kind, data = self._call(lambda: {"cmd": "action", "act": act, "id": target},
@@ -168,7 +254,8 @@ class Backend:
                 if len(parts) >= 4:
                     rows.append({"id": parts[1], "orig": parts[2],
                                  "sig": parts[3],
-                                 "when": parts[4] if len(parts) > 4 else ""})
+                                 "when": parts[4] if len(parts) > 4 else "",
+                                 "status": parts[5] if len(parts) > 5 else ""})
         return rows
 
     def quarantine_restore(self, qid, cb=None):
@@ -190,10 +277,17 @@ class Backend:
         rows = []
         for line in out.splitlines():
             if line.startswith(("H|", "M|", "R|", "F|", "B|")):
-                parts = line.split("|")
-                if len(parts) >= 3:
-                    rows.append({"kind": parts[0], "value": parts[1],
-                                 "name": parts[2]})
+                kind, rest = line.split("|", 1)
+                # значение, имя и (опционально) severity режем справа:
+                # поле severity и имя не содержат "|", значение regex может
+                tail = rest.rsplit("|", 2)
+                if len(tail) == 3:
+                    value, name, sev = tail
+                else:
+                    value, name = tail
+                    sev = ""
+                rows.append({"kind": kind, "value": value,
+                             "name": name, "sev": sev})
         return rows
 
     def conf_list(self):

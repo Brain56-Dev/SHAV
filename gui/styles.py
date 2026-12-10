@@ -33,7 +33,8 @@ CSS = b"""
 
 SEV_PILL = {"critical": "pill pill-critical", "high": "pill pill-high",
             "medium": "pill pill-medium", "low": "pill pill-low",
-            "clean": "pill pill-clean"}
+            "clean": "pill pill-clean", "threat": "pill pill-high",
+            "unknown": "pill pill-medium"}
 
 
 def setup():

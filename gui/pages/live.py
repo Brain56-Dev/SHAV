@@ -4,7 +4,7 @@ from gi.repository import Gtk
 
 from ..backend import shavd_socket
 from ..protocol import Event
-from ..widgets import label, scrolled, sev_badge
+from ..widgets import label, scrolled, sev_badge, clear_listbox
 
 
 class LivePage(Gtk.Box):
@@ -41,7 +41,7 @@ class LivePage(Gtk.Box):
             events = self.backend.events(limit=100)
         except Exception:
             events = []
-        self.view.remove_all()
+        clear_listbox(self.view)
         if not events:
             self.view.append(Gtk.Label(
                 label="демон не запущен или нет событий — shav daemon start",

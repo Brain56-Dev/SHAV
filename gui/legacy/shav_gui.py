@@ -1530,13 +1530,20 @@ class ShavWindow(Gtk.ApplicationWindow):
 
     def _capture(self, path):
         win = self.get_window()
-        if win is None:
+        if win is None or not win.is_viewable():
             return
         width = self.get_allocated_width()
         height = self.get_allocated_height()
-        pb = Gdk.pixbuf_get_from_window(win, 0, 0, width, height)
-        if pb is not None:
-            pb.savev(path, "png", [], [])
+        if width <= 1 or height <= 1:
+            return
+        try:
+            pb = Gdk.pixbuf_get_from_window(win, 0, 0, width, height)
+            if pb is not None:
+                pb.savev(path, "png", [], [])
+        except Exception:
+            # снимок — вспомогательная функция smoke; сбой не должен ронять
+            # процесс (код 134 в headless Xvfb из-за Cairo-assert)
+            pass
 
 
 def main(argv):

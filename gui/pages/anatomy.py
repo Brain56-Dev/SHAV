@@ -3,7 +3,7 @@
 from gi.repository import Gtk
 
 from ..protocol import FileHistory
-from ..widgets import label, scrolled, sev_badge
+from ..widgets import label, scrolled, sev_badge, clear_listbox
 
 
 class AnatomyPage(Gtk.Box):
@@ -41,7 +41,7 @@ class AnatomyPage(Gtk.Box):
             self.hint.set_text("демон не запущен — history требует shavd")
             return
         fh = FileHistory.from_json(data)
-        self.view.remove_all()
+        clear_listbox(self.view)
         if not fh.verdicts:
             self.view.append(Gtk.Label(label="вердиктов нет",
                                        margin_top=10, margin_bottom=10))
@@ -51,8 +51,7 @@ class AnatomyPage(Gtk.Box):
             b = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
                         margin_top=6, margin_bottom=6,
                         margin_start=10, margin_end=10)
-            b.append(sev_badge(v.verdict if v.verdict in (
-                "critical", "high", "medium", "low", "clean") else "clean"))
+            b.append(sev_badge(v.verdict))
             vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             vb.set_hexpand(True)
             vb.append(label("%s — %s" % (v.engine, v.verdict)))

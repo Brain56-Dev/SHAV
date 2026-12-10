@@ -37,24 +37,20 @@ def main(argv=None):
     app = ShavApplication()
 
     if "--smoke" in argv:
-        # smoke: окно-заглушка + выход по таймеру (без отрисовки страниц)
+        # smoke: реальное главное окно, выход по таймеру.
+        # Исключение при активации/построении распространяется и завершает
+        # процесс с ненулевым кодом — smoke не «зеленеет» на сломанном GUI.
         def _smoke_activate(a):
-            win = Adw.ApplicationWindow(application=a)
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                          margin_top=24, margin_bottom=24,
-                          margin_start=24, margin_end=24)
-            box.append(Gtk.Label(label="shav GUI GTK4 smoke ok"))
-            t = Gtk.Label(label="12 страниц · libadwaita · тёмная тема")
-            box.append(t)
-            win.set_content(box)
+            win = ShavWindow(a)
             win.present()
+            app.win = win
 
             def quit_app():
                 win.close()
                 a.quit()
                 return GLib.SOURCE_REMOVE
 
-            GLib.timeout_add(700, quit_app)
+            GLib.timeout_add(1200, quit_app)
             GLib.timeout_add_seconds(10, quit_app)  # страховка от зависания
 
         app.connect("activate", _smoke_activate)

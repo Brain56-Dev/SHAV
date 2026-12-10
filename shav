@@ -444,8 +444,11 @@ doctor() {
     warn "ядро Python недоступно (нужен python3 + bin/shav-core-py) — скан по умолчанию и сеть не работают"
   fi
   if [ -r "$DBFILE" ]; then
-    n=$(grep -vc -E '^#|^$' -- "$DBFILE" || :)
-    ok "база: $DBFILE (сигнатур: $n)"
+    if n=$(sh_db_count | awk '{print $1}') && [ -n "$n" ]; then
+      ok "база: $DBFILE (сигнатур: $n)"
+    else
+      warn "база: $DBFILE (не удалось посчитать сигнатуры)"
+    fi
   else
     bad "база не найдена: $DBFILE"
   fi
@@ -521,8 +524,12 @@ sh_db_export_text() { # export-text [--out F] — текст для C++-ядра
   if db_is_sqlite; then
     sh_dbstore export-text "$DBFILE" "$@"
   else
-    echo "база уже текстовая: $DBFILE"
-    case " $* " in *" --out "*) ;; esac
+    case " $* " in
+      *" --out "*)
+        sh_dbstore export-text "$DBFILE" "$@" ;;
+      *)
+        echo "база уже текстовая: $DBFILE" ;;
+    esac
   fi
 }
 
@@ -726,10 +733,10 @@ sh_scan() {
       --fail-on) shift; [ $# -gt 0 ] || die "--fail-on: нужно значение (low|medium|high|critical)"; _failon=$1; shift ;;
       --fail-on=*) shift ;;
       --progress) [ "$_json" = 1 ] || printf '%s\n' --progress >> "$_tmpd/flags"; shift ;;
-      --max-mb|--regex-kb|--db|--quar-dir)
+      --max-mb|--regex-kb|--db|--quar-dir|--jobs|--incremental|--max-files|--arch-depth|--heur|--cache)
         _fl=$1; printf '%s\n' "$_fl" >> "$_tmpd/flags"; shift
         [ $# -gt 0 ] || die "$_fl: нужно значение"; printf '%s\n' "$1" >> "$_tmpd/flags"; shift ;;
-      -*) printf '%s\n' "$1" >> "$_tmpd/flags"; shift ;;
+      -*) die "scan: неизвестный флаг: $1 — см. shav help" ;;
       *) printf '%s\n' "$1" >> "$_tmpd/paths"; shift ;;
     esac
   done
@@ -907,9 +914,11 @@ sh_conf() {
       exit 0 ;;
     get)
       _k=${1:-}; [ -n "$_k" ] || die "conf get: нужно имя ключа"
-      _v=$(grep -E "^${_k}=" -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-)
-      [ -n "$_v" ] || exit 1
-      printf '%s\n' "$_v"; exit 0 ;;
+      if grep -Eq "^${_k}=" -- "$SHAV_CONF" 2>/dev/null; then
+        grep -E "^${_k}=" -- "$SHAV_CONF" 2>/dev/null | tail -1 | cut -d= -f2-
+        exit 0
+      fi
+      exit 1 ;;
     set)
       _kv=${1:-}
       case $_kv in *=*) ;; *) die "conf set: нужно КЛЮЧ=значение" ;; esac
@@ -920,7 +929,7 @@ sh_conf() {
       mkdir -p -- "$(dirname -- "$SHAV_CONF")" 2>/dev/null || :
       [ -f "$SHAV_CONF" ] || : > "$SHAV_CONF"
       cp -- "$SHAV_CONF" "$SHAV_CONF.bak" 2>/dev/null || :
-      awk -v k="$_k" -v v="$_v" 'index($0, k "=") != 1 { print } END { print k "=" v }' \
+      _SHAV_CONF_VALUE="$_v" awk -v k="$_k" 'index($0, k "=") != 1 { print } END { print k "=" ENVIRON["_SHAV_CONF_VALUE"] }' \
         "$SHAV_CONF" > "$SHAV_CONF.new.$$" || die "не записан конфиг"
       mv -- "$SHAV_CONF.new.$$" "$SHAV_CONF"
       echo "$_k=$_v"; exit 0 ;;
@@ -1272,7 +1281,25 @@ cmd_daemon() { # <start|stop|status|logs|rpc> ...
           >> "$SHAV_STATE/logs/shavd.log" 2>&1 &
       _pid=$!
       echo "$_pid" > "$_pidf"
-      echo "shavd запущен (pid $_pid)" ;;
+      # ждём готовности сокета до старта (ограниченное время), чтобы
+      # start/status сразу после него не давали ложный «не запущен»
+      _t0=$(date +%s 2>/dev/null || echo 0)
+      _wait=${SHAVD_WAIT:-10}
+      while [ ! -S "$_sk" ]; do
+        if ! kill -0 "$_pid" 2>/dev/null; then
+          echo "shavd не запустился (см. $SHAV_STATE/logs/shavd.log)" >&2
+          return 1
+        fi
+        _tn=$(date +%s 2>/dev/null || echo 0)
+        [ $((_tn - _t0)) -ge "$_wait" ] && break
+        sleep 0.2
+      done
+      if [ -S "$_sk" ]; then
+        echo "shavd запущен (pid $_pid)"
+      else
+        echo "shavd: процесс запущен (pid $_pid), но сокет не появился за ${_wait}с" >&2
+        return 1
+      fi ;;
     stop)
       [ -S "$_sk" ] || { echo "shavd не запущен"; return 0; }
       shavd_rpc '{"cmd":"shutdown"}' >/dev/null 2>&1 || :
