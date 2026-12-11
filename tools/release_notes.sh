@@ -25,8 +25,24 @@ CH="$ROOT/CHANGELOG.md"
   echo "./shav gui                # GTK4 + libadwaita (если есть python3-gi)"
   echo '```'
   echo
-  echo "Rust и C++ ядра уже собраны в архиве; для пересборки на месте — \`./build.sh\`."
-  echo "Python-ядро работает всегда, если есть \`python3\` (3.8+)."
+  echo "Rust и C++ ядра в архив не входят: они собираются на месте через \`./build.sh\`"
+  echo "(нужны g++ и rustc). Python-ядро работает сразу, если есть \`python3\` (3.8+)."
+  echo
+  echo "### Готовые пакеты"
+  echo
+  echo "Собраны из архива этого релиза и проверены установкой в чистых системах"
+  echo "(Arch Linux; Debian stable; Ubuntu 24.04): \`shav version\`, \`shav selftest\`,"
+  echo "\`shavd\`, TUI и GTK4 GUI."
+  echo
+  echo '```sh'
+  echo "# Arch Linux x86_64"
+  echo "sudo pacman -U ./shav-$V-1-x86_64.pkg.tar.zst"
+  echo
+  echo "# Debian / Ubuntu amd64"
+  echo "sudo apt install ./shav_$V-1_amd64.deb"
+  echo '```'
+  echo
+  echo "Целостность: \`sha256sum -c SHA256SUMS\` (пакеты перечислены там же)."
   echo
   echo "### Установка в систему"
   echo '```sh'

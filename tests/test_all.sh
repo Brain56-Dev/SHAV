@@ -1000,4 +1000,26 @@ SHAVD_SOCKET="$SK35" SHAV_CONF="$T/p35-c.conf" SHAV_DB="$T/p35-db" SHAV_STATE="$
   ./shav daemon stop >/dev/null 2>&1 || :
 echo "   крафтовые ELF/regex, карантин, журналы, help и длинный запрос — ок"
 
+echo "== 36. пакеты: архив без git и .deb собираются из исходников"
+# архив релиза: даже вне git-чекаута содержит ядра-исходники и не тащит bin/
+sh tools/mkrelease.sh "$T/p36-dist" >/dev/null 2>&1 || fail "пакеты: mkrelease"
+ARC="$T/p36-dist/shav-$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' shav | head -1).tar.gz"
+[ -f "$ARC" ] || fail "пакеты: нет архива релиза"
+tar -tzf "$ARC" | grep -q '^\./core-cpp/core.cpp$' || fail "пакеты: в архиве нет core-cpp/core.cpp"
+tar -tzf "$ARC" | grep -q '^\./core-rs/src/main.rs$' || fail "пакеты: в архиве нет core-rs"
+if tar -tzf "$ARC" | grep -q '^\./bin/'; then fail "пакеты: в архив попал собранный bin/"; fi
+# .deb: имя, control и ключевые пути
+sh tools/mkdeb.sh "$T/p36-deb" >/dev/null 2>&1 || fail "пакеты: mkdeb"
+DEB=$(ls "$T/p36-deb"/*.deb 2>/dev/null | head -1)
+[ -n "$DEB" ] || fail "пакеты: .deb не создан"
+dpkg-deb -f "$DEB" Package | grep -qx 'shav' || fail "пакеты: Package в control"
+dpkg-deb -c "$DEB" | grep -q './usr/bin/shav$' || fail "пакеты: нет /usr/bin/shav"
+dpkg-deb -c "$DEB" | grep -q './usr/lib/shav/bin/shav-scan$' || fail "пакеты: нет ядра скана"
+dpkg-deb -c "$DEB" | grep -q './usr/share/shav/db/signatures.db$' || fail "пакеты: нет базы"
+# установленное дерево работает: версия и самотест из распакованного .deb
+dpkg-deb -x "$DEB" "$T/p36-root" || fail "пакеты: dpkg-deb -x"
+PATH="$T/p36-root/usr/bin:$PATH" SHAV_CONF="$T/p36-c.conf" SHAV_DB="$T/p36-db" \
+  SHAV_STATE="$T/p36-st" shav selftest >/dev/null || fail "пакеты: selftest из .deb"
+echo "   архив без git, .deb и запуск из пакета — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

@@ -36,6 +36,29 @@ libadwaita`, в Debian/Ubuntu — `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`,
 `./install.sh --with-deps` — установит их сам через sudo. Без них остальные
 режимы работают как обычно.
 
+## Готовые пакеты
+
+В GitHub Releases рядом с архивом исходников публикуются установочные пакеты,
+собранные из архива того же релиза. Контрольные суммы — в `SHA256SUMS`.
+
+```bash
+# Arch Linux x86_64
+sudo pacman -U ./shav-<версия>-1-x86_64.pkg.tar.zst
+
+# Debian / Ubuntu amd64 (зависимости GTK4 — в Recommends)
+sudo apt install ./shav_<версия>-1_amd64.deb
+```
+
+Пакет ставит `shav` в `/usr/bin`, ядра и данные — в `/usr/lib/shav` и
+`/usr/share/shav`; конфиг, база и карантин создаются при первом запуске в
+`~/.config/shav`, `~/.local/share/shav` и `~/.local/state/shav`.
+Перед публикацией пакеты проверяются установкой в чистых системах
+(Arch Linux, Debian stable, Ubuntu 24.04): `shav version`, `shav selftest`,
+`shavd`, TUI и GTK4 GUI.
+
+Собрать пакет самому: `sh tools/mkarch.sh` (в Arch) и `sh tools/mkdeb.sh`
+(в Debian/Ubuntu, после `bash build.sh`).
+
 ## CLI
 ```
 shav scan <путь> [--quarantine] [--progress]     сканировать
