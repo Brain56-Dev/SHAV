@@ -1022,4 +1022,52 @@ PATH="$T/p36-root/usr/bin:$PATH" SHAV_CONF="$T/p36-c.conf" SHAV_DB="$T/p36-db" \
   SHAV_STATE="$T/p36-st" shav selftest >/dev/null || fail "пакеты: selftest из .deb"
 echo "   архив без git, .deb и запуск из пакета — ок"
 
+echo "== 37. профили скана: fast без regex/эвристик, deep с ними (#125)"
+P37="$T/p37"; mkdir -p "$P37"
+printf 'prefix needle-xyz suffix\n' > "$P37/regex.txt"
+printf 'R|needle-xyz|RegexOnly|high\n' > "$P37/db.txt"
+mkdir -p "$P37/db" "$P37/state"
+cp "$P37/db.txt" "$P37/db/signatures.db"
+# ядро py: fast не должен найти regex-сигнатуру, deep — должен
+SHAV_CONF=/dev/null python3 core-py/shav-core-py scan --db "$P37/db.txt" --profile fast "$P37/regex.txt" 2>/dev/null \
+  | grep -q 'THREAT' && fail "профиль fast нашёл regex (py)"
+SHAV_CONF=/dev/null python3 core-py/shav-core-py scan --db "$P37/db.txt" --profile deep "$P37/regex.txt" 2>/dev/null \
+  | grep -q 'RegexOnly' || fail "профиль deep не нашёл regex (py)"
+if [ -x bin/shav-scan ]; then
+  bin/shav-scan scan --db "$P37/db.txt" --profile fast "$P37/regex.txt" 2>/dev/null \
+    | grep -q 'THREAT' && fail "профиль fast нашёл regex (rs)"
+  bin/shav-scan scan --db "$P37/db.txt" --profile deep "$P37/regex.txt" 2>/dev/null \
+    | grep -q 'RegexOnly' || fail "профиль deep не нашёл regex (rs)"
+  rc=0; bin/shav-scan scan --db "$P37/db.txt" --profile hybrid "$P37/regex.txt" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "rs: неизвестный профиль должен давать код 2 (получено $rc)"
+fi
+# профиль виден в DONE, а связка его передаёт и не путает кэш
+SHAV_CONF="$P37/c.conf" SHAV_DB="$P37/db" SHAV_STATE="$P37/state" \
+  ./shav scan "$P37/regex.txt" --profile fast 2>/dev/null | grep -q 'profile=fast' \
+  || fail "профиль не попал в DONE"
+SHAV_CONF="$P37/c.conf" SHAV_DB="$P37/db" SHAV_STATE="$P37/state" \
+  ./shav scan "$P37/regex.txt" --profile deep 2>/dev/null | grep -q 'RegexOnly' \
+  || fail "deep после fast выдал кэш fast (ключ без профиля)"
+SHAV_CONF="$P37/c.conf" SHAV_DB="$P37/db" SHAV_STATE="$P37/state" \
+  ./shav scan "$P37/regex.txt" --profile hybrid >/dev/null 2>&1 && fail "связка приняла hybrid"
+echo "   fast/deep в py и rs, профиль в DONE, кэш различает профили — ок"
+
+echo "== 38. сравнение движков: rule-level отчёт без необъяснённых расхождений (#126)"
+P38="$T/p38.json"
+python3 tools/compare_engines.py --json "$P38" >/dev/null 2>&1 || fail "compare_engines: необъяснённые расхождения"
+python3 - "$P38" <<'PYEOF38'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["ok"] is True and d["unexplained"] == 0, d
+assert d["db"]["sha256"], d
+assert d["engines"], d
+ids = {e["id"] for e in d["engines"]}
+assert {"py-deep", "py-fast"} <= ids, ids
+assert d["corpus"]["files"], d
+assert isinstance(d["diffs"], list), d
+print("   движки:", ", ".join(sorted(ids)), "· находок:",
+      {e["id"]: e["threats"] for e in d["engines"]})
+PYEOF38
+echo "   сравнение движков: JSON с rule-level расхождениями — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
