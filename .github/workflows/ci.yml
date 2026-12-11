@@ -81,3 +81,41 @@ jobs:
           assert d.get("threats", 0) > 0, d
           print("GUI/установка: EICAR найден — ок")
           PY
+
+  # пакеты: те же шаги, что в релизе (#114–#117) — чтобы сломанный PKGBUILD
+  # или .deb ловился на PR, а не на теге
+  pack-arch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Пакет Arch: сборка, установка, проверка
+        run: |
+          docker run --rm -v "$PWD:/src" archlinux:latest bash -c '
+            set -eu
+            pacman -Syu --noconfirm base-devel python gtk4 libadwaita \
+              python-gobject xvfb which >/dev/null
+            useradd -m builder
+            cp -a /src /home/builder/shav
+            chown -R builder /home/builder/shav
+            su builder -c "cd /home/builder/shav && sh tools/mkarch.sh dist"
+            pacman -U --noconfirm /home/builder/shav/dist/*.pkg.tar.zst
+            cd /home/builder/shav && sh tools/pkgcheck.sh
+          '
+
+  pack-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка .deb
+        run: |
+          bash build.sh
+          sh tools/mkdeb.sh dist
+      - name: Установка и проверка .deb
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:stable-slim bash -c '
+            set -eu
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ./dist/*.deb \
+              python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb >/dev/null
+            sh tools/pkgcheck.sh
+          '

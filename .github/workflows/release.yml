@@ -17,25 +17,102 @@ jobs:
         run: bash tests/test_all.sh
         env:
           CI: "1"
-  release:
-    runs-on: ubuntu-latest
+
+  # #116: готовый пакет Arch Linux (.pkg.tar.zst) собирается и проверяется
+  # в чистом контейнере Arch из архива этого же релиза.
+  arch:
     needs: test
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Сборка и самотест
+      - name: Сборка и проверка пакета в Arch
+        run: |
+          docker run --rm -v "$PWD:/src" archlinux:latest bash -c '
+            set -eu
+            pacman -Syu --noconfirm base-devel python gtk4 libadwaita \
+              python-gobject xvfb which >/dev/null
+            useradd -m builder
+            cp -a /src /home/builder/shav
+            chown -R builder /home/builder/shav
+            su builder -c "cd /home/builder/shav && sh tools/mkarch.sh dist"
+            pacman -U --noconfirm /home/builder/shav/dist/*.pkg.tar.zst
+            cd /home/builder/shav && sh tools/pkgcheck.sh
+            mkdir -p /src/dist
+            cp dist/*.pkg.tar.zst /src/dist/
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-pkg
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  # #117: .deb собирается из исходников релиза и ставится штатным apt.
+  deb:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка .deb
         run: |
           bash build.sh
-          SHAV_CONF=/tmp/ci.conf SHAV_DB=/tmp/ci-db SHAV_STATE=/tmp/ci-st ./shav selftest
+          sh tools/mkdeb.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-pkg
+          path: dist/*.deb
+          if-no-files-found: error
+
+  verify-deb:
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:stable-slim', 'ubuntu:24.04']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-pkg
+          path: dist
+      - name: Установка и проверка на ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} bash -c '
+            set -eu
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ./dist/*.deb \
+              python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb >/dev/null
+            sh tools/pkgcheck.sh
+          '
+
+  release:
+    needs: [test, arch, verify-deb]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Каталог релиза
         env:
           SHAV_BASE_URL: https://github.com/${{ github.repository }}/releases/latest/download
         run: sh tools/mkrelease.sh dist
-      - name: Текст релиза (инструкция по запуску)
+      - name: Пакеты в каталог релиза
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Текст релиза (инструкция по запуску и пакеты)
         run: |
           VERSION=$(./shav version | head -1 | awk '{print $2}')
           sh tools/release_notes.sh "$VERSION" RELEASE_NOTES.md
           echo "релиз $VERSION"
           ls -l dist
+      - name: Контрольные суммы пакетов
+        run: |
+          cd dist
+          for f in *.deb *.pkg.tar.zst; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" >> SHA256SUMS
+          done
+          cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
