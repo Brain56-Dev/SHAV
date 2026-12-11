@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 6.2.0 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
+# shav 6.2.1 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI — интерфейс; GUI — GTK4 + libadwaita.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="6.2.0"
+VERSION="6.2.1"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -337,6 +337,7 @@ shav $VERSION — антивирус: скан (ядро: $_def; py — с эв�
 
   shav scan <путь>... [--quarantine] [--progress]   сканировать (можно несколько путей)
   shav scan <путь> --json [--fail-on SEV]           отчёт JSON, код 3 при находке >= SEV
+  shav scan <путь> --profile fast|deep              fast: хэши и имена; deep: всё (по умолчанию)
   shav check <файл> [--json]                        проверить один файл
   shav diff-reports <OLD.json> <NEW.json>           сравнить два JSON-отчёта скана
   shav bug-report [файл]                            локальный диагностический отчёт
@@ -734,7 +735,7 @@ sh_reportc() {  # $1 — режим, $2 — файл вывода, $3 — failon
 }
 
 sh_scan() {
-  _json=0; _failon=""; _nolog=0; _quar=0
+  _json=0; _failon=""; _nolog=0; _quar=0; _prof_set=0
   for _a in "$@"; do
     case $_a in
       --json) _json=1 ;;
@@ -759,10 +760,23 @@ sh_scan() {
       --max-mb|--regex-kb|--db|--quar-dir|--jobs|--incremental|--max-files|--arch-depth|--heur|--cache)
         _fl=$1; printf '%s\n' "$_fl" >> "$_tmpd/flags"; shift
         [ $# -gt 0 ] || die "$_fl: нужно значение"; printf '%s\n' "$1" >> "$_tmpd/flags"; shift ;;
+      --profile)
+        shift; [ $# -gt 0 ] || die "--profile: нужно fast|deep"
+        case $1 in fast|deep) ;; *) die "--profile: fast|deep, получено: $1" ;; esac
+        printf '%s\n' --profile "$1" >> "$_tmpd/flags"; _prof_set=1; shift ;;
+      --profile=*)
+        _pv=${1#*=}
+        case $_pv in fast|deep) ;; *) die "--profile: fast|deep, получено: $_pv" ;; esac
+        printf '%s\n' --profile "$_pv" >> "$_tmpd/flags"; _prof_set=1; shift ;;
       -*) die "scan: неизвестный флаг: $1 — см. shav help" ;;
       *) printf '%s\n' "$1" >> "$_tmpd/paths"; shift ;;
     esac
   done
+  if [ "$_prof_set" = 0 ]; then
+    _pdfl=$(conf_get scan_profile deep)
+    case $_pdfl in fast|deep) ;; *) _pdfl=deep ;; esac
+    printf '%s\n' --profile "$_pdfl" >> "$_tmpd/flags"
+  fi
   [ -s "$_tmpd/paths" ] || printf '%s\n' "$HOME" > "$_tmpd/paths"
   case ${_failon:-} in ''|low|medium|high|critical) ;; *) die "--fail-on: low|medium|high|critical" ;; esac
   while IFS= read -r _sp; do

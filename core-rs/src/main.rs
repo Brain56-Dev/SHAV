@@ -744,6 +744,8 @@ struct Options {
     progress: bool,
     max_bytes: u64,
     regex_bytes: usize,
+    // #125: fast — только хэши и имена; deep — плюс regex по содержимому
+    profile: String,
 }
 
 #[derive(Default)]
@@ -873,7 +875,7 @@ fn scan_file(path: &str, db: &Db, o: &Options) -> i32 {
             found += 1;
         }
     }
-    if MOD_REGEX && !db.content.is_empty() {
+    if MOD_REGEX && o.profile != "fast" && !db.content.is_empty() {
         if let Ok(mut f) = fs::File::open(path) {
             let want = usize::min(o.regex_bytes, size as usize);
             let mut buf = vec![0u8; want];
@@ -905,8 +907,9 @@ fn scan_file(path: &str, db: &Db, o: &Options) -> i32 {
             }
         }
     }
-    // --- эвристики: только если сигнатуры молчат (неизвестные угрозы) ---
-    if found == 0 {
+    // --- эвристики: только если сигнатуры молчат (неизвестные угрозы).
+    // В профиле fast не запускаются — паритет с py-ядром (#125) ---
+    if found == 0 && o.profile != "fast" {
         let base = Path::new(path).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         if MOD_DBL && is_double_ext(&base) {
             emit_threat(path, "Heuristic.Double-Ext", "low", "heuristic", "двойное расширение");
@@ -1036,6 +1039,7 @@ fn selftest(o: &Options) -> i32 {
         progress: false,
         max_bytes: o.max_bytes,
         regex_bytes: o.regex_bytes,
+        profile: "deep".into(),
     };
     let st = scan_path(&tpl, &db, &so);
     rep!("scan-threats", st.threats >= 3);
@@ -1067,6 +1071,7 @@ fn main() {
         progress: false,
         max_bytes: 200 * 1024 * 1024,
         regex_bytes: 512 * 1024,
+        profile: "deep".into(),
     };
     let mut pos: Vec<String> = Vec::new();
     let mut i = 1usize;
@@ -1087,6 +1092,19 @@ fn main() {
                 }
             }
             "--progress" => o.progress = true,
+            "--profile" => {
+                i += 1;
+                match args.get(i).map(|s| s.as_str()) {
+                    Some("fast") | Some("deep") => {
+                        o.profile = args[i].clone();
+                    }
+                    Some(other) => {
+                        err_out(&format!("--profile: fast|deep, получено: {}", other));
+                        exit(2);
+                    }
+                    None => { err_out("--profile: нужно fast|deep"); exit(2); }
+                }
+            }
             // флаги py-ядра (эвристики/кэш): rs их не знает — съедаем со значением
             "--heur" | "--cache" => { i += 1; }
             other => pos.push(other.to_string()),
@@ -1115,13 +1133,14 @@ fn main() {
                 db: o.db.clone(), qu_dir: o.qu_dir.clone(),
                 progress: false,
                 max_bytes: o.max_bytes, regex_bytes: o.regex_bytes,
+                profile: o.profile.clone(),
             };
             let abs = fs::canonicalize(&pos[0])
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| pos[0].clone());
             let t = scan_file(&abs, &db, &co);
             let sec = t0.elapsed().as_secs_f64();
-            println!("DONE\tscanned=1\tskipped=0\tthreats={}\tseconds={:.3}\tcore=rs", t, sec);
+            println!("DONE\tscanned=1\tskipped=0\tthreats={}\tseconds={:.3}\tcore=rs\tprofile={}", t, sec, o.profile);
             exit(if t > 0 { 1 } else { 0 });
         }
         "scan" => {
@@ -1133,8 +1152,8 @@ fn main() {
             print_db_line(&db);
             let st = scan_path(&pos[0], &db, &o);
             let sec = t0.elapsed().as_secs_f64();
-            println!("DONE\tscanned={}\tskipped={}\tthreats={}\tseconds={:.3}\tcore=rs",
-                     st.scanned, st.skipped, st.threats, sec);
+            println!("DONE\tscanned={}\tskipped={}\tthreats={}\tseconds={:.3}\tcore=rs\tprofile={}",
+                     st.scanned, st.skipped, st.threats, sec, o.profile);
             exit(if st.threats > 0 { 1 } else { 0 });
         }
         other => {

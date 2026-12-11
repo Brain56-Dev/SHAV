@@ -396,6 +396,11 @@ class Options:
         self.exclude = [p.strip() for p in
                         conf_get(conf, "scan_exclude", "").split(",") if p.strip()]
         self.progress = False
+        # #125: профиль скана. fast — только дешёвые проверки (хэши, md5,
+        # байтовые образцы, имена), без regex по содержимому, эвристик и
+        # архивов; deep — полный разбор. По умолчанию deep, пока замеры
+        # (tools/compare_engines.py) не покажут иное.
+        self.profile = (conf_get(conf, "scan_profile", "deep") or "deep").strip()
         self.qu_dir = ""
         self.quarantine = False      # автономный карантин (standalone-ядра)
         self.cache_path = ""         # путь кэша вердиктов
@@ -427,10 +432,12 @@ class Options:
         return conn
 
     def cache_key(self, md):
-        # #43: префикс версии формата кэша — старые записи (vc1) не выдаются
-        # за свежие после обновления формата.
-        return (f"vc2:{md.st_dev}:{md.st_ino}:{md.st_size}:{md.st_mtime_ns}:"
-                f"{self.dbsha[:16]}:{','.join(sorted(self.heur))}")
+        # #43/#123: ключ включает ревизию базы, профиль и версию движка.
+        # Без профиля fast-результат (без regex) выдавался за deep и давал
+        # ложный «чисто»; без версии движка правки правил кэш не сбрасывали.
+        return (f"vc3:{md.st_dev}:{md.st_ino}:{md.st_size}:{md.st_mtime_ns}:"
+                f"{self.dbsha[:16]}:{self.profile}:{CORE_VERSION}:"
+                f"{','.join(sorted(self.heur))}")
 
     def cache_get(self, key):
         c = self.cache_conn()
@@ -592,7 +599,7 @@ def check_signatures(path, size, db, o):
         for pat, nm, sv in db.bytes:
             if bytes_match(pat, head):
                 findings.append((nm, sv, "byte", "hex-образец"))
-    if content and size > 0:
+    if content and size > 0 and o.profile != "fast":
         try:
             want = min(o.regex_bytes, size)
             with open(path, "rb") as f:
@@ -885,7 +892,8 @@ def scan_file(path, db, o, st):
             print(f"SKIP\t{path}\tне читается")
         return
     st.scanned += 1
-    findings = heuristics(path, size, findings)
+    if o.profile != "fast":
+        findings = heuristics(path, size, findings)
     for name, sev, typ, det in findings:
         emit_threat(path, name, sev, typ, det)
     st.threats += len(findings)
@@ -894,12 +902,13 @@ def scan_file(path, db, o, st):
     if findings and o.quarantine:
         qmove(path, o)
 
-    # --- архивы: сканируем содержимое поверх самого файла ---
-    low = path.lower()
-    if "zip" in HEUR and low.endswith(".zip"):
-        scan_zip(path, db, o, st, depth=o.arch_depth)
-    if "tar" in HEUR and (low.endswith(".tar") or low.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))):
-        scan_tar(path, db, o, st, depth=o.arch_depth)
+    # --- архивы: сканируем содержимое поверх самого файла (не в fast) ---
+    if o.profile != "fast":
+        low = path.lower()
+        if "zip" in HEUR and low.endswith(".zip"):
+            scan_zip(path, db, o, st, depth=o.arch_depth)
+        if "tar" in HEUR and (low.endswith(".tar") or low.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))):
+            scan_tar(path, db, o, st, depth=o.arch_depth)
 
 
 def iter_files(path):
@@ -943,6 +952,14 @@ def run_scan(mode, args):
             i += 2
         elif a == "--cache" and i + 1 < len(args):
             o.cache_path = args[i + 1]; i += 2
+        elif a == "--profile" and i + 1 < len(args):
+            # #125: профиль скана; hybrid реализует связка (два этапа), ядру
+            # он передаётся как fast/deep
+            pv = args[i + 1].strip().lower()
+            if pv not in ("fast", "deep"):
+                die(f"--profile: fast|deep, получено: {args[i + 1]}")
+            o.profile = pv
+            i += 2
         elif a == "--jobs" and i + 1 < len(args):
             try:
                 o.jobs = max(1, int(args[i + 1]))
@@ -1047,7 +1064,7 @@ def run_scan(mode, args):
             pass
     secs = time.monotonic() - t0
     print(f"DONE\tscanned={st.scanned}\tskipped={st.skipped}\t"
-          f"threats={st.threats}\tseconds={secs:.4f}\tcore=py")
+          f"threats={st.threats}\tseconds={secs:.4f}\tcore=py\tprofile={o.profile}")
     if st.threats > 0:
         rc = 1
     if missing and st.scanned == 0:
