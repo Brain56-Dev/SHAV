@@ -1,4 +1,4 @@
-# shav 6.2.0 — собственный антивирус
+# shav 6.2.1 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и GUI на GTK4 + libadwaita. Пускач `shav` не зависит от
@@ -16,7 +16,7 @@
 - **Логотип** — пиксельная морда волка в бейдже: `assets/shav-logo.svg`;
   варианты — `assets/brand/` (`wolf-a` графит, `wolf-b` бейдж, `wolf-c`
   ледяной). Ставится в меню и на рабочий стол.
-- **Версии ядер — свои:** связка 6.2.0, `shav-core-py` 2.2.0, `shav-scan`
+- **Версии ядер — свои:** связка 6.2.1, `shav-core-py` 2.2.0, `shav-scan`
   0.5.1, `shav-db` 0.5.1. Релиз связки версии ядер не поднимает — только то
   ядро, которое менялось. `shav version` печатает все четыре.
 
@@ -62,6 +62,7 @@ sudo apt install ./shav_<версия>-1_amd64.deb
 ## CLI
 ```
 shav scan <путь> [--quarantine] [--progress]     сканировать
+shav scan <путь> --profile fast|deep             fast: хэши и имена, deep: полный разбор
 shav scan <путь> --jobs 4 --incremental FILE     параллельно и по изменениям
 shav check <файл>                                один файл
 shav db info | add-hash | add-sig | add-name | update
@@ -74,6 +75,25 @@ shav daemon start | status | stop | logs [N]        демон shavd (6.1)
 shav history <sha256|md5>                           паспорт файла (демон)
 shav selftest | doctor [--deep] | tui | gui | forge | engine | version
 ```
+
+## Профили скана и сравнение движков
+
+`--profile fast` проверяет только дешёвые признаки (sha256, md5, байтовые
+образцы, имена файлов), `--profile deep` (по умолчанию) добавляет regex по
+содержимому, эвристики и скан архивов. Профиль по умолчанию задаётся ключом
+`scan_profile` в конфиге; ядро и профиль печатаются в строке `DONE`.
+
+Сравнить движки на одном корпусе:
+
+```bash
+python3 tools/compare_engines.py --json compare.json
+```
+
+Инструмент строит детерминированный корпус (чистые файлы, EICAR, архив с
+EICAR, высокоэнтропийный и пустой файлы, файл без прав чтения), прогоняет
+py/rs в профилях fast/deep и сравнивает находки по паре «файл + правило».
+Известные различия (архивы, эвристики, fast-профиль) объясняются в отчёте;
+необъяснённые расхождения дают код возврата 1.
 
 ## Демон shavd (6.1)
 
@@ -247,7 +267,7 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "6.2.0" && git push
+  && git commit -m "6.2.1" && git push
 ```
 
 ## История изменений

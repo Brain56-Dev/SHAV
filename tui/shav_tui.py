@@ -19,7 +19,7 @@ import curses, locale, os, sys, time, json, glob, subprocess, select, re, thread
 
 locale.setlocale(locale.LC_ALL, "")
 
-VERSION = "6.2.0"
+VERSION = "6.2.1"
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 SHAV_BIN = os.path.join(APP_DIR, "shav") if os.path.exists(os.path.join(APP_DIR, "shav")) else "shav"

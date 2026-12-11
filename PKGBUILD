@@ -1,6 +1,6 @@
 # Maintainer: Roman <brain56.dev@gmail.com>
 pkgname=shav
-pkgver=6.2.0
+pkgver=6.2.1
 pkgrel=1
 pkgdesc="Собственный антивирус: скан (Python/Rust), база (C++), sh-связка, TUI, демон shavd и GUI GTK4"
 arch=('x86_64' 'aarch64')

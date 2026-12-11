@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# gui/main.py — точка входа GUI shav 6.2.0 (GTK4 + libadwaita).
+# gui/main.py — точка входа GUI shav 6.2.1 (GTK4 + libadwaita).
 import sys
 
 import gi
@@ -13,7 +13,7 @@ from .window import ShavWindow
 
 APP_ID = "dev.brain56.shav"
 APP_NAME = "shav"
-APP_VERSION = "6.2.0"
+APP_VERSION = "6.2.1"
 
 
 class ShavApplication(Adw.Application):
