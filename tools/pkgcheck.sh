@@ -38,7 +38,17 @@ if [ "${SHAV_NO_GUI:-0}" = 1 ]; then
   echo "  пропущено (SHAV_NO_GUI=1)"
 elif command -v xvfb-run >/dev/null 2>&1 && \
      python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then
-  xvfb-run -a shav gui --smoke >/dev/null 2>&1 || fail "gui --smoke"
+  # контейнерам нужен XDG_RUNTIME_DIR и, по возможности, сессионный D-Bus
+  _rt=$(mktemp -d); chmod 700 "$_rt"
+  XDG_RUNTIME_DIR=$_rt; export XDG_RUNTIME_DIR
+  _run="xvfb-run -a"
+  command -v dbus-run-session >/dev/null 2>&1 && _run="xvfb-run -a dbus-run-session --"
+  if ! _out=$($_run shav gui --smoke 2>&1); then
+    printf '%s\n' "$_out" | tail -n 15 >&2
+    rm -rf -- "$_rt"
+    fail "gui --smoke"
+  fi
+  rm -rf -- "$_rt"
 else
   echo "  пропущено (нет xvfb-run или python3-gi/GTK4)"
 fi

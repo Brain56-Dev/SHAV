@@ -93,7 +93,7 @@ jobs:
           docker run --rm -v "$PWD:/src" archlinux:latest bash -c '
             set -eu
             pacman -Syu --noconfirm base-devel python gtk4 libadwaita \
-              python-gobject xvfb which >/dev/null
+              python-gobject xorg-server-xvfb dbus which >/dev/null
             useradd -m builder
             cp -a /src /home/builder/shav
             chown -R builder /home/builder/shav
@@ -116,6 +116,7 @@ jobs:
             set -eu
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends ./dist/*.deb \
-              python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb >/dev/null
+              python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb dbus-x11 \
+              libgl1 libegl1 fonts-dejavu-core >/dev/null
             sh tools/pkgcheck.sh
           '
