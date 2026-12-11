@@ -88,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Пакет Arch: сборка, установка, проверка
+      - name: "Пакет Arch — сборка, установка, проверка"
         run: |
           docker run --rm -v "$PWD:/src" archlinux:latest bash -c '
             set -eu
