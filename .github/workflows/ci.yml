@@ -120,3 +120,18 @@ jobs:
               libgl1 libegl1 fonts-dejavu-core >/dev/null
             sh tools/pkgcheck.sh
           '
+
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка ядер
+        run: bash build.sh
+      - name: Сравнение движков на общем корпусе (#126)
+        run: python3 tools/compare_engines.py --json compare.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compare-report
+          path: compare.json
+          if-no-files-found: warn
