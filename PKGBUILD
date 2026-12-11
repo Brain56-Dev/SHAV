@@ -1,18 +1,24 @@
-# Maintainer: Roman
+# Maintainer: Roman <brain56.dev@gmail.com>
 pkgname=shav
 pkgver=6.2.0
 pkgrel=1
 pkgdesc="Собственный антивирус: скан (Python/Rust), база (C++), sh-связка, TUI, демон shavd и GUI GTK4"
 arch=('x86_64' 'aarch64')
-url='https://example.local/shav'
+url='https://github.com/Brain56-Dev/SHAV'
 license=('MIT')
 depends=('bash' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'coreutils' 'grep')
 makedepends=('gcc' 'rust')
+# Релизный архив tools/mkrelease.sh распаковывается прямо в $srcdir, без
+# подкаталога $pkgname-$pkgver, поэтому все функции работают из "$srcdir".
+# В релизном CI sha256sums подставляется из фактического файла архива
+# (tools/mkarch.sh), в репозитории стоит SKIP для локальной сборки.
 source=("$pkgname-$pkgver.tar.gz")
-sha256sums=('SKIP')  # updpkgsums
+sha256sums=('SKIP')
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$srcdir"
+  # архив не содержит bin/ — создаём перед компиляцией ядер
+  mkdir -p bin
   g++ -O2 -std=c++17 -Wall -o bin/shav-db core-cpp/core.cpp
   rustc -O --edition 2021 --crate-name shav_scan -C strip=symbols \
         -o bin/shav-scan core-rs/src/main.rs
@@ -20,14 +26,14 @@ build() {
 }
 
 check() {
-  cd "$pkgname-$pkgver"
+  cd "$srcdir"
   bin/shav-scan selftest --db db/signatures.db >/dev/null
   bin/shav-db selftest >/dev/null
   bin/shav-core-py selftest --db db/signatures.db >/dev/null
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  cd "$srcdir"
   install -Dm755 shav "$pkgdir/usr/bin/shav"
   install -Dm755 shav-tui "$pkgdir/usr/bin/shav-tui"
   install -Dm755 shav-gui "$pkgdir/usr/bin/shav-gui"
