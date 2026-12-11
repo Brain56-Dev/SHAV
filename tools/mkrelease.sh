@@ -21,11 +21,15 @@ ARCHIVE_LIST_FILE="$TMP/files.txt"
 if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git -C "$ROOT" ls-files > "$ARCHIVE_LIST_FILE"
 else
-  # вне git: явный список каталогов, исключая мусор рабочей копии
-  (cd "$ROOT" && find bin lib conf db plugins gui tui daemon systemd tools tests \
-    -type f -not -path '*/__pycache__/*' -not -path '*/dist/*' \
-    | sort) > "$ARCHIVE_LIST_FILE"
-  printf '%s\n' shav shav-tui shav-gui install.sh build.sh PKGBUILD README.md CHANGELOG.md LICENSE .dbsrc >> "$ARCHIVE_LIST_FILE"
+  # вне git (скачанный архив, распакованный релиз): берём всё дерево, кроме
+  # мусора рабочей копии. Раньше здесь был неполный список каталогов — архив
+  # терял core-cpp/core-py/core-rs, forge, assets, docs, obsidian и, наоборот,
+  # включал собранный bin/ (#118).
+  (cd "$ROOT" && find . -type f \
+    -not -path './.git/*' -not -path './bin/*' -not -path './dist/*' \
+    -not -path './logs/*' -not -path '*/__pycache__/*' \
+    -not -name '*.tar.gz' -not -name 'RELEASE_NOTES.md' \
+    | sed 's|^\./||' | sort) > "$ARCHIVE_LIST_FILE"
 fi
 # копируем по списку в чистый каталог и пакyем его — так tar не несёт
 # временных меток рабочей копии
