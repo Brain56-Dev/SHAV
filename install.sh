@@ -9,6 +9,7 @@
 #   ./install.sh --with-deps     установить зависимости ядер/сети/GUI (нужен root)
 #   ./install.sh --no-build      не собирать ядра (уже собраны)
 #   ./install.sh --uninstall     удалить программу (данные остаются)
+#   ./install.sh --uninstall --dry-run        показать план удаления, ничего не менять
 #   ./install.sh --uninstall --purge-data   удалить и данные
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -271,3 +272,12 @@ fi
 echo
 echo "Готово. Проверка: shav doctor · shav selftest · shav-tui · shav-gui"
 echo "Пути: конфиг ~/.config/shav · база ~/.local/share/shav/db · карантин ~/.local/state/shav"
+# #127: что именно установлено и не перехватывает ли PATH другую копию
+echo "→ установлено: $BIN/shav ($("$BIN/shav" version 2>/dev/null | head -1))"
+_w=$(command -v shav 2>/dev/null || true)
+if [ -n "$_w" ] && [ "$_w" != "$BIN/shav" ]; then
+  echo "! команда shav сейчас указывает на другую копию: $_w"
+  echo "  её версия: $("$_w" version 2>/dev/null | head -1)"
+  echo "  чтобы запускалась эта: поставь $BIN в начало PATH или удали старую копию"
+  echo "  диагностика: type -a shav; hash -r (bash)"
+fi
