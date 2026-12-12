@@ -59,6 +59,28 @@ sudo apt install ./shav_<версия>-1_amd64.deb
 Собрать пакет самому: `sh tools/mkarch.sh` (в Arch) и `sh tools/mkdeb.sh`
 (в Debian/Ubuntu, после `bash build.sh`).
 
+## Удаление
+
+Ручная установка:
+
+```bash
+./install.sh --uninstall --dry-run   # показать план, ничего не менять
+./install.sh --uninstall             # удалить программу, данные остаются
+```
+
+Из установленной копии:
+
+```bash
+shav uninstall --dry-run             # путь, версия, префикс и затрагиваемые файлы
+shav uninstall                       # удалить только эту копию в её префиксе
+shav uninstall --purge-data          # вместе с конфигом, базой и карантином
+```
+
+Пакетную установку удаляет менеджер пакетов — `sudo apt remove shav` или
+`sudo pacman -R shav`; `shav uninstall` в этом случае только подскажет команду
+и ничего не тронет. Если копий несколько, `shav version` и `shav doctor`
+показывают, какая запущена и что ещё есть в `PATH`.
+
 ## CLI
 ```
 shav scan <путь> [--quarantine] [--progress]     сканировать
