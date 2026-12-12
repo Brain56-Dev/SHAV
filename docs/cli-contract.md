@@ -28,7 +28,7 @@
 ```json
 {
   "tool": "shav",
-  "version": "6.4.0",
+  "version": "6.4.1",
   "core": "py",
   "paths": ["/path"],
   "scanned": 1,

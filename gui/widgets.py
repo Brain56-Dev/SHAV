@@ -74,7 +74,7 @@ def shav_card(spacing=8, cls="shav-card"):
     return box
 
 
-def tile(icon, size=20, px=20):
+def tile(icon, px=20):
     box = Gtk.Box()
     box.get_style_context().add_class("shav-tile")
     box.append(Gtk.Image(icon_name=icon, pixel_size=px))

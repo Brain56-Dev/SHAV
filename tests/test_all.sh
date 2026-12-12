@@ -176,6 +176,9 @@ if python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("A
   # оболочка «Центр защиты»: все 12 страниц и узкое окно (breakpoint)
   HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 900x800x24" \
     python3 -m gui.main --smoke-pages || fail "GUI: переключение 12 страниц"
+  # страницы без показа окна: паспорт, настройки, живой монитор, backend
+  HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1024x768x24" \
+    python3 tests/test_gui.py || fail "GUI: проверки страниц"
   # ни одна страница не вызывает subprocess напрямую (только backend.py)
   for f in gui/pages/*.py; do
     grep -qE '^\s*(import subprocess|from subprocess)' "$f" && fail "GUI: $f зовёт subprocess напрямую"

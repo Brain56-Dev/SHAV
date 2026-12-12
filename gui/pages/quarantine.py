@@ -20,6 +20,8 @@ class QuarantinePage(ShavPage):
         self.add_action(self.purge_btn)
 
         self.body.append(notice_info())
+        self.err_holder = Gtk.Box()
+        self.body.append(self.err_holder)
         self.panel_box, body = panel(
             "Изолированные файлы", "", icon="folder-drag-accept-symbolic")
         self.count_badge = badge("0 файлов", "muted")
@@ -44,13 +46,21 @@ class QuarantinePage(ShavPage):
 
     # ------------------------------------------------------------- данные
     def refresh(self):
+        from ..widgets import clear_widget
+        clear_widget(self.err_holder)
         try:
             self._rows = self.backend.quarantine_list() or []
         except Exception:
             self._rows = []
+        err = self.backend.error("quarantine")
+        if err:
+            from ..widgets import notice
+            self.err_holder.append(notice(
+                "warn", "Карантин недоступен", err))
         n = len(self._rows)
-        self._set_badge("%d файлов" % n if n else "0 файлов",
-                        "muted" if n else "ok")
+        self._set_badge("недоступен" if err else
+                        ("%d файлов" % n if n else "0 файлов"),
+                        "warn" if err else ("muted" if n else "ok"))
         self.purge_btn.set_sensitive(bool(n))
         self.table.set_visible(bool(n))
         self.empty.set_visible(not n)

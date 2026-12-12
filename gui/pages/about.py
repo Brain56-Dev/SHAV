@@ -22,13 +22,13 @@ class AboutPage(ShavPage):
             head.append(Gtk.Image.new_from_paintable(logo_texture(48)))
         except Exception:
             head.append(tile("security-high-symbolic", px=28))
-        head.append(label("shav 6.4.0", cls="shav-card-title"))
+        head.append(label("shav 6.4.1", cls="shav-card-title"))
         body.append(head)
 
         grid = Gtk.Grid(column_spacing=10, row_spacing=10)
         grid.set_column_homogeneous(True)
         grid.attach(kv("Интерфейс", "GTK4 + libadwaita"), 0, 0, 1, 1)
-        grid.attach(kv("Версия исходников", "6.4.0"), 1, 0, 1, 1)
+        grid.attach(kv("Версия исходников", "6.4.1"), 1, 0, 1, 1)
         grid.attach(kv("Движки", "Python / Rust / C++"), 0, 1, 1, 1)
         grid.attach(kv("Лицензия", "MIT"), 1, 1, 1, 1)
         body.append(grid)

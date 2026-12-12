@@ -34,6 +34,8 @@ class DatabasePage(ShavPage):
 
         self.count = label("", cls="shav-card-sub")
         body.append(self.count)
+        self.err_holder = Gtk.Box()
+        body.append(self.err_holder)
 
         self.table, self.store = make_column_view(
             [("kind", "Тип", 64), ("name", "Имя", 280),
@@ -47,12 +49,18 @@ class DatabasePage(ShavPage):
         self._all = []
 
     def refresh(self):
+        from ..widgets import clear_widget, notice
+        clear_widget(self.err_holder)
         try:
             self._all = self.backend.db_export() or []
         except Exception:
             self._all = []
-        self.table.set_visible(bool(self._all))
-        self.empty.set_visible(not self._all)
+        err = self.backend.error("db")
+        if err:
+            self.err_holder.append(notice(
+                "warn", "База не читается", err))
+        self.table.set_visible(bool(self._all) and not err)
+        self.empty.set_visible(not self._all and not err)
         self._apply_filter()
 
     def _apply_filter(self):

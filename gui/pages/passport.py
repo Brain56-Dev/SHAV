@@ -76,6 +76,9 @@ class PassportPage(ShavPage):
     def _clear_history(self):
         clear_widget(self.history_body)
         self._kv = {}
+        # #133: данные прошлого запроса не должны переживать ошибку или
+        # новый поиск — иначе карточка показывает чужую историю
+        self._records = {}
 
     def _show_initial(self):
         self._clear_history()

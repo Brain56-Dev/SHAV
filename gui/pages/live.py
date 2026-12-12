@@ -62,7 +62,7 @@ class LivePage(ShavPage):
         self._section = key
         for k, btn in self.tab_buttons.items():
             btn.set_active(k == key)
-        self.refresh()
+        self.refresh_async()
 
     def _set_status(self, text, kind):
         from ..widgets import clear_widget
@@ -83,25 +83,57 @@ class LivePage(ShavPage):
     def _poll(self):
         try:
             if not self.paused and self.get_mapped() and not self._busy:
-                self.refresh()
+                self.refresh_async()
         except Exception:
             pass
         return True
 
     # ------------------------------------------------------------ данные
-    def refresh(self):
-        from ..widgets import clear_listbox
+    def refresh_async(self):
+        """#132: опрос идёт в фоне, результат — в главный поток."""
+        if self._busy:
+            return
+
+        def load():
+            running = False
+            try:
+                running = bool(self.backend.daemon_running())
+            except Exception:
+                running = False
+            events = []
+            if running:
+                try:
+                    events = self.backend.events(limit=100) or []
+                except Exception:
+                    events = []
+            return {"running": running, "events": events}
+
         self._busy = True
+        self.backend.run_async(load, self._apply)
+
+    def refresh(self):
+        """Синхронный путь (кнопки, тесты): сразу загрузить и показать."""
+        running = False
         try:
-            running = self.backend.daemon_running()
+            running = bool(self.backend.daemon_running())
         except Exception:
             running = False
-        try:
-            events = self.backend.events(limit=100) if running else []
-        except Exception:
-            events = []
-        finally:
-            self._busy = False
+        events = []
+        if running:
+            try:
+                events = self.backend.events(limit=100) or []
+            except Exception:
+                events = []
+        self._apply({"running": running, "events": events})
+
+    def _apply(self, data):
+        from ..widgets import clear_listbox
+        self._busy = False
+        if isinstance(data, Exception):
+            data = {"running": False, "events": [],
+                    "error": "%s: %s" % (type(data).__name__, data)}
+        running = bool(data.get("running"))
+        events = data.get("events") or []
         self._events = events
 
         clear_listbox(self.view)

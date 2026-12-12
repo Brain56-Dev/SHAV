@@ -51,6 +51,18 @@ class Backend:
     def __init__(self):
         self._cache = {}
         self._lock = threading.Lock()
+        # #137: ошибка чтения — не то же самое, что пустой список. Страница
+        # спрашивает error("ключ") и показывает недоступность вместо нуля.
+        self._errors = {}
+
+    def _set_error(self, name, exc=None):
+        if exc is None:
+            self._errors.pop(name, None)
+        else:
+            self._errors[name] = str(exc) or type(exc).__name__
+
+    def error(self, name):
+        return self._errors.get(name, "")
 
     # ------------------------------------------------------------ протокол
     def _rpc(self, req, timeout=10):
@@ -137,6 +149,19 @@ class Backend:
                                 ["history", sha256])
         return data.get("history") if kind == "proto" else {}
 
+    def run_async(self, fn, on_done):
+        """#132: выполнить блокирующий вызов вне главного потока GTK.
+
+        Страницы не должны замирать на RPC/CLI: результат приходит через
+        GLib.idle_add, исключение передаётся объектом Exception."""
+        def job():
+            try:
+                res = fn()
+            except Exception as e:  # noqa: BLE001 — исключение уходит в UI
+                res = e
+            GLib.idle_add(on_done, res)
+        threading.Thread(target=job, daemon=True).start()
+
     def scan(self, path, engine="py", cb=None):
         """Скан через демон (serve) или CLI. Результат — в callback(rc, report_dict).
         Нормализованный отчёт: один тип результата с фактическим движком,
@@ -149,16 +174,27 @@ class Backend:
                 report = self._normalize_proto_scan(resp)
                 GLib.idle_add(cb, report.get("rc", 0), report)
             except Exception:
-                rc, out, err = self._cli(["scan", path, "--json"], timeout=600)
-                report = {}
                 try:
-                    report = json.loads(out)
-                except Exception:
+                    rc, out, err = self._cli(["scan", path, "--json"],
+                                             timeout=600)
                     report = {}
-                report["_rc_process"] = rc
-                report["_err"] = err.strip()
-                norm = self._normalize_report(report)
-                GLib.idle_add(cb, norm.get("rc", 0), norm)
+                    try:
+                        report = json.loads(out)
+                    except Exception:
+                        report = {}
+                    report["_rc_process"] = rc
+                    report["_err"] = err.strip()
+                    norm = self._normalize_report(report)
+                    GLib.idle_add(cb, norm.get("rc", 0), norm)
+                except Exception as e:
+                    # #134: кнопка «Сканировать» не должна оставаться
+                    # заблокированной, если упал и CLI
+                    GLib.idle_add(cb, 2, {
+                        "rc": 2, "ok": False, "engine": engine,
+                        "scanned": 0, "skipped": 0, "threats": 0,
+                        "errors": 0, "quarantined": 0, "seconds": 0,
+                        "by_severity": {}, "findings": [],
+                        "errmsg": "%s: %s" % (type(e).__name__, e)})
         threading.Thread(target=job, daemon=True).start()
 
     @staticmethod
@@ -256,6 +292,10 @@ class Backend:
                                  "sig": parts[3],
                                  "when": parts[4] if len(parts) > 4 else "",
                                  "status": parts[5] if len(parts) > 5 else ""})
+        if rc != 0:
+            self._set_error("quarantine", err.strip() or "код %d" % rc)
+        else:
+            self._set_error("quarantine")
         return rows
 
     def quarantine_restore(self, qid, cb=None):
@@ -288,6 +328,10 @@ class Backend:
                     sev = ""
                 rows.append({"kind": kind, "value": value,
                              "name": name, "sev": sev})
+        if rc != 0:
+            self._set_error("db", err.strip() or "код %d" % rc)
+        else:
+            self._set_error("db")
         return rows
 
     def conf_list(self):
@@ -297,6 +341,12 @@ class Backend:
             if "=" in line:
                 k, v = line.split("=", 1)
                 d[k.strip()] = v.strip()
+        if rc != 0:
+            self._set_error("conf", err.strip() or "код %d" % rc)
+        elif not d:
+            self._set_error("conf", "конфигурация пуста")
+        else:
+            self._set_error("conf")
         return d
 
     def conf_set(self, key, value):
@@ -311,8 +361,10 @@ class Backend:
             if logs:
                 with open(logs[-1], encoding="utf-8", errors="replace") as f:
                     return f.readlines()[-limit:]
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 — причина нужна странице
+            self._set_error("log", "%s: %s" % (type(e).__name__, e))
+            return []
+        self._set_error("log")
         return []
 
     def version(self):

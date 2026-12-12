@@ -86,7 +86,13 @@ class ShavWindow(Adw.ApplicationWindow):
 
         self.toast_overlay = Adw.ToastOverlay(child=nav)
         self.toolbar.set_content(self.toast_overlay)
+        # #130: без vexpand обёртка Box отдавала ToolbarView только
+        # естественную высоту — интерфейс «сплющивался» в полосу сверху.
+        self.toolbar.set_vexpand(True)
+        self.toolbar.set_hexpand(True)
         shell.append(self.toolbar)
+        shell.set_vexpand(True)
+        shell.set_hexpand(True)
         self.set_content(shell)
 
         # Ctrl+F и Ctrl+K — поиск по разделам.
@@ -94,8 +100,10 @@ class ShavWindow(Adw.ApplicationWindow):
         key.connect("key-pressed", self._on_key)
         self.add_controller(key)
 
-        self.listbox.select_row(self.listbox.get_row_at_index(0))
-        # первый опрос — один раз; дальше раз в 15 секунд
+        # #131: первая строка списка — заголовок группы («Защита»), он не
+        # выбирается. Стартовую страницу выбираем по маршруту, иначе «Сводка»
+        # оставалась без обновления данных.
+        self._select_row("dashboard")
         GLib.timeout_add(150, self._poll_daemon_once)
         GLib.timeout_add_seconds(15, self._update_daemon)
 
@@ -116,7 +124,8 @@ class ShavWindow(Adw.ApplicationWindow):
         names.append(label("shav", cls="shav-brand-title"))
         names.append(label("Центр защиты", cls="shav-brand-sub"))
         brand.append(names)
-        hb.set_title_widget(brand)
+        # #135: в макете бренд стоит слева, а не по центру шапки
+        hb.pack_start(brand)
 
         # «Назад» нужен только в узком режиме NavigationSplitView.
         self.back_btn = Gtk.Button(icon_name="go-previous-symbolic",
@@ -396,6 +405,10 @@ class ShavWindow(Adw.ApplicationWindow):
         if name not in self.pages:
             return
         self.stack.set_visible_child_name(name)
+        self._select_row(name)
+
+    def _select_row(self, name):
+        """Выбрать строку навигации по маршруту, пропуская заголовки групп."""
         child = self.listbox.get_first_child()
         while child is not None:
             if getattr(child, "get_name", None) and child.get_name() == name:
@@ -403,8 +416,9 @@ class ShavWindow(Adw.ApplicationWindow):
                     self.listbox.select_row(child)
                 except Exception:
                     pass
-                break
+                return True
             child = child.get_next_sibling()
+        return False
         page = self.pages.get(name)
         if page is not None and hasattr(page, "refresh"):
             try:

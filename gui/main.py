@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# gui/main.py — точка входа GUI shav 6.4.0 (GTK4 + libadwaita).
+# gui/main.py — точка входа GUI shav 6.4.1 (GTK4 + libadwaita).
 import sys
 
 import gi
@@ -13,7 +13,7 @@ from .window import ShavWindow
 
 APP_ID = "dev.brain56.shav"
 APP_NAME = "shav"
-APP_VERSION = "6.4.0"
+APP_VERSION = "6.4.1"
 
 
 class ShavApplication(Adw.Application):
@@ -82,17 +82,19 @@ def main(argv=None):
         return 0
 
     if "--smoke-pages" in argv:
-        # Приёмка оболочки: все 12 страниц, широкое и узкое окно.
-        # Ошибка переключения любой страницы — ненулевой код возврата.
+        # Приёмка оболочки: все 12 страниц, широкое и узкое окно, а также
+        # реальная раскладка (#130): ToolbarView должен занимать окно, а не
+        # полосу сверху. Ошибки страниц и раскладки дают ненулевой код.
         print(_gui_versions())
         failures = []
 
         def _pages_activate(a):
             win = ShavWindow(a)
+            win.set_default_size(1440, 900)
             win.present()
             app.win = win
             names = list(win.pages)
-            it = iter(names)
+            state = {"i": 0, "switched": 0}
 
             def finish():
                 try:
@@ -100,30 +102,57 @@ def main(argv=None):
                 except Exception:
                     collapsed = None
                 print("страниц: %d · переключено: %d · collapsed(760): %s" % (
-                    len(names), len(names) - len(list(it)), collapsed))
+                    len(names), state["switched"], collapsed))
+                if collapsed is not True:
+                    failures.append("узкое окно не свернуло меню")
                 win.close()
                 a.quit()
                 return False
 
-            def step():
+            def check_layout():
+                win_h = win.get_height()
+                tool_h = win.toolbar.get_height()
+                stack_h = win.stack.get_height()
+                print("раскладка: окно=%dpx · ToolbarView=%dpx · контент=%dpx"
+                      % (win_h, tool_h, stack_h))
+                if win_h > 0 and tool_h < int(win_h * 0.8):
+                    failures.append(
+                        "интерфейс сжат: ToolbarView %dpx из %dpx"
+                        % (tool_h, win_h))
+                if stack_h < 400:
+                    failures.append("контент сжат: %dpx" % stack_h)
+                title = ""
                 try:
-                    name = next(it)
-                except StopIteration:
+                    title = win.pages["dashboard"].hero_title.get_text()
+                except Exception:
+                    pass
+                if not title or title == "Нет данных":
+                    failures.append("стартовая страница не обновилась")
+                GLib.timeout_add(120, step)
+                return False
+
+            def step():
+                if state["i"] >= len(names):
                     win.set_default_size(760, 900)
                     GLib.timeout_add(400, finish)
                     return False
+                name = names[state["i"]]
+                state["i"] += 1
                 try:
                     win.go_page(name)
+                    state["switched"] += 1
                 except Exception as e:
                     failures.append("%s: %s" % (name, e))
                     print("FAIL %s: %s" % (name, e))
                 return True
 
-            GLib.timeout_add(120, step)
+            GLib.timeout_add(500, check_layout)
             GLib.timeout_add_seconds(40, lambda: (a.quit(), False)[-1])
 
         app.connect("activate", _pages_activate)
         app.run()
+        for f in failures:
+            print("FAIL:", f)
         return 1 if failures else 0
 
     app.run()

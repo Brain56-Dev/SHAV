@@ -42,14 +42,23 @@ class LogPage(ShavPage):
                                  "Журнал пуст",
                                  "Записи появятся после первых проверок.")
         body.append(self.empty)
+        self.err_holder = Gtk.Box()
+        body.append(self.err_holder)
         self.body.append(self.panel_box)
         self._lines = []
 
     def refresh(self):
+        from ..widgets import clear_widget, notice
+        clear_widget(self.err_holder)
+        self._err = ""
         try:
             self._lines = self.backend.log_lines(limit=400) or []
         except Exception:
             self._lines = []
+        self._err = self.backend.error("log")
+        if self._err:
+            self.err_holder.append(notice("warn", "Журнал недоступен",
+                                          self._err))
         self._render()
 
     def _render(self):

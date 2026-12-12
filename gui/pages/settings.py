@@ -46,9 +46,10 @@ class SettingsPage(ShavPage):
         except Exception:
             self._current = {}
         if not self._current:
+            err = self.backend.error("conf")
             self.panels.append(notice(
                 "risk", "Конфигурация не читается",
-                "Проверьте права на conf/shav.conf."))
+                err or "Проверьте права на conf/shav.conf."))
             return
 
         used = set()
@@ -123,6 +124,9 @@ class SettingsPage(ShavPage):
                 ok, len(failed), ", ".join(failed[:3])))
         else:
             self._toast("настройки сохранены (%d)" % ok)
+        # #136: после записи показываем актуальные значения, иначе в полях
+        # остаётся черновик и следующий diff считается от старых данных
+        self.refresh()
 
     def _toast(self, text):
         win = self.get_root()
