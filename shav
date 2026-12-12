@@ -1,5 +1,5 @@
 #!/bin/sh
-# shav 6.2.1 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
+# shav 6.2.2 — единый пускач: CLI + TUI + GUI. POSIX sh, независим от ядер и движка.
 # Ядра: bin/shav-core-py (Python — скан по умолчанию и вся сеть),
 #       bin/shav-scan (Rust — быстрый скан), bin/shav-db (C++ — база);
 #       сам sh — связующая логика; TUI — интерфейс; GUI — GTK4 + libadwaita.
@@ -7,7 +7,7 @@
 #       SHAV_STATE ~/.local/state/shav (карантин, журналы).
 set -eu
 
-VERSION="6.2.1"
+VERSION="6.2.2"
 SHAV_API=2
 
 # --- где я: разворачиваем симлинки и ищем домашний каталог комплекта
@@ -366,7 +366,8 @@ shav $VERSION — антивирус: скан (ядро: $_def; py — с эв�
   shav selftest                                     самопроверка всех ядер
   shav doctor                                       диагностика окружения
   shav tui                                          консольный интерфейс
-  shav gui                                          GUI: GTK4 + libadwaita (есть legacy GTK3)
+  shav gui [--gtk4|--gtk3]                          GUI: GTK4 + libadwaita (есть legacy GTK3)
+  shav uninstall [--dry-run] [--purge-data] [--prefix DIR]  удалить эту копию, данные сохранить
   shav version
 
 Окружение: SHAV_SCAN, SHAV_DBTOOL (пути к ядрам), SHAV_ENGINE=rs|py|custom:/путь,
@@ -438,6 +439,13 @@ doctor() {
   warn() { printf '%s[~~]%s %s\n' "$Y" "$N" "$1"; }
 
   echo "shav $VERSION — диагностика"
+  ok "запущен: $SELF"
+  _others=$(shav_other_copies)
+  if [ -n "$_others" ]; then
+    warn "в PATH есть другие копии shav — команда shav может запускать не эту:"
+    for _o in $_others; do echo "    $_o"; done
+    echo "    проверка: type -a shav; версия каждой: <путь> version"
+  fi
   if sc=$(scan_core); then
     ok "ядро скана: $(basename -- "$sc") ($("$sc" version 2>/dev/null | head -1))"
   else
@@ -1522,6 +1530,112 @@ for v in vs[-10:]:
 '
 }
 
+# --- #127: другие копии shav в PATH (диагностика конфликта версий) ---
+shav_other_copies() { # пути других shav в PATH, кроме текущего $SELF
+  _oc=""
+  _oldifs=$IFS; IFS=:
+  for _od in $PATH; do
+    [ -n "$_od" ] || _od=.
+    [ -x "$_od/shav" ] || continue
+    _op=$(CDPATH= cd -- "$_od" 2>/dev/null && pwd)/shav || continue
+    [ "$_op" = "$SELF" ] && continue
+    case " $_oc " in *" $_op "*) continue ;; esac
+    _oc="$_oc $_op"
+  done
+  IFS=$_oldifs
+  printf '%s\n' "$_oc"
+}
+
+# --- #129: удаление установленной копии; данные по умолчанию сохраняются ---
+sh_uninstall() {
+  _dry=0; _purge=0; _pfx=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --dry-run) _dry=1 ;;
+      --purge-data) _purge=1 ;;
+      --prefix) shift; [ $# -gt 0 ] || die "uninstall: --prefix без пути"; _pfx=$1 ;;
+      --prefix=*) _pfx=${1#*=} ;;
+      -h|--help) echo "shav uninstall [--dry-run] [--purge-data] [--prefix DIR]"; return 0 ;;
+      *) die "uninstall: неизвестный ключ: $1 — см. shav uninstall --help" ;;
+    esac
+    shift
+  done
+  _app=$APP
+  [ -n "$_pfx" ] && _app="${_pfx%/}/lib/shav"
+  _root=${_app%/lib/shav}
+  _bin=$_root/bin/shav
+  [ -x "$_bin" ] || _bin=$_app/shav          # запуск из распакованного комплекта
+  [ -f "$_app/shav" ] && [ ! -f "$_app/.files" ] && _root=$_app && _bin=$_app/shav
+  # способ установки: пакетный менеджер важнее инвентаря
+  _how=manual
+  if command -v dpkg >/dev/null 2>&1 && dpkg -S "$_bin" >/dev/null 2>&1; then
+    _how=deb
+  elif command -v pacman >/dev/null 2>&1 && pacman -Qo "$_bin" >/dev/null 2>&1; then
+    _how=arch
+  elif [ ! -f "$_app/.files" ]; then
+    _how=unknown
+  fi
+  _ver=$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' "$_bin" 2>/dev/null | head -1)
+  echo "экземпляр: $_bin"
+  echo "версия:    ${_ver:-?}"
+  echo "префикс:   $_root"
+  echo "способ:    $_how"
+  case $_how in
+    deb|arch)
+      echo "файлы управляются пакетным менеджером — вручную не удаляю."
+      if [ "$_how" = deb ]; then echo "  удалить: sudo apt remove shav"
+      else echo "  удалить: sudo pacman -R shav"; fi
+      echo "данные (конфиг, база, журналы, карантин) остаются."
+      return 0 ;;
+    unknown)
+      echo "не удалось надёжно определить установку: нет $_app/.files" >&2
+      echo "ничего не удалено. Проверьте: type -a shav; ls -l $_bin" >&2
+      return 1 ;;
+  esac
+  [ -r "$_app/.files" ] || { echo "нет инвентаря: $_app/.files" >&2; return 1; }
+  echo "файлы:"
+  while IFS= read -r _uf; do
+    [ -n "$_uf" ] || continue
+    case $_uf in
+      "$_root"/*) printf '  %s\n' "$_uf" ;;
+      *) printf '  %s (вне префикса — не трогаю)\n' "$_uf" ;;
+    esac
+  done < "$_app/.files"
+  # ярлык и иконка пользовательской установки (install.sh кладёт их вне инвентаря)
+  _xd=${XDG_DATA_HOME:-$HOME/.local/share}
+  _extra=""
+  for _e in "$_xd/applications/shav.desktop" "$_xd/icons/hicolor/scalable/apps/shav.svg"; do
+    [ -e "$_e" ] && _extra="$_extra $_e"
+  done
+  [ -n "$_extra" ] && { echo "ярлык/иконка:"; for _e in $_extra; do echo "  $_e"; done; }
+  if [ "$_purge" = 1 ]; then
+    echo "данные: ~/.config/shav, ~/.local/share/shav, ~/.local/state/shav — БУДУТ УДАЛЕНЫ"
+  else
+    echo "данные сохраняются (~/.config/shav, ~/.local/share/shav, ~/.local/state/shav)"
+  fi
+  if [ "$_dry" = 1 ]; then
+    echo "dry-run: ничего не изменено"
+    return 0
+  fi
+  while IFS= read -r _uf; do
+    [ -n "$_uf" ] || continue
+    case $_uf in "$_root"/*) rm -rf -- "$_uf" 2>/dev/null || : ;; esac
+  done < "$_app/.files"
+  for _e in $_extra; do rm -f -- "$_e" 2>/dev/null || :; done
+  rmdir -- "$_root/bin" "$_root/lib" 2>/dev/null || :
+  command -v update-desktop-database >/dev/null 2>&1 && \
+    update-desktop-database "${_xd%/}/applications" >/dev/null 2>&1 || :
+  echo "удалено: $_bin"
+  if [ "$_purge" = 1 ]; then
+    rm -rf -- "$HOME/.config/shav" "$HOME/.local/share/shav" "$HOME/.local/state/shav"
+    echo "данные удалены"
+  else
+    echo "данные не тронуты; удалить их: shav uninstall --purge-data"
+  fi
+}
+
+if [ "$cmd" = uninstall ]; then sh_uninstall "$@"; exit $?; fi
+
 if [ "$cmd" = update-check ]; then sh_update_check "$@"; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = stats ]; then shift; sh_db_stats; exit $?; fi
 if [ "$cmd" = db ] && [ "${1:-}" = verify ]; then shift; sh_db_verify; exit $?; fi
@@ -1549,13 +1663,51 @@ case $cmd in
     exec "${PYTHON:-python3}" "$APP/tui/shav_tui.py" "$@" ;;
   gui)
     command -v "${PYTHON:-python3}" >/dev/null 2>&1 || die "нужен python3 для GUI"
+    # #128: явный выбор интерфейса и меню в терминале, когда доступны оба
+    _want=""; _rest=""
+    for _a in "$@"; do
+      case $_a in
+        --gtk4) _want=4 ;;
+        --gtk3) _want=3 ;;
+        *) _rest="$_rest $_a" ;;
+      esac
+    done
+    # shellcheck disable=SC2086
+    set -- $_rest
+    _g4=0; _g3=0
     if [ -f "$APP/gui/main.py" ] && "${PYTHON:-python3}" -c \
-        'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then
+      'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1")' 2>/dev/null; then _g4=1; fi
+    if [ -f "$APP/gui/legacy/shav_gui.py" ] && "${PYTHON:-python3}" -c \
+      'import gi; gi.require_version("Gtk","3.0")' 2>/dev/null; then _g3=1; fi
+    _pyname=$("${PYTHON:-python3}" -V 2>&1 || :)
+    case $_want in
+      4) [ "$_g4" = 1 ] || die "GTK4 недоступен ($_pyname): нужны python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1"
+         PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}" exec "${PYTHON:-python3}" -m gui.main "$@" ;;
+      3) [ "$_g3" = 1 ] || die "GTK3 недоступен ($_pyname): нужны python3-gi и gir1.2-gtk-3.0"
+         exec "${PYTHON:-python3}" "$APP/gui/legacy/shav_gui.py" "$@" ;;
+    esac
+    _inter=0
+    [ -t 0 ] && [ -t 1 ] && _inter=1
+    case " $* " in *" --smoke "*|*" --versions "*) _inter=0 ;; esac
+    if [ "$_g4" = 1 ] && [ "$_g3" = 1 ] && [ "$_inter" = 1 ]; then
+      printf '%s\n' \
+        "[1] GTK4 + libadwaita — основной интерфейс: история, паспорт файла, shavd (рекомендуется)" \
+        "[2] GTK3 — прежний интерфейс для старых систем"
+      printf 'Выбор [1, Enter = GTK4; q = выход]: '
+      read -r _ch || _ch=""
+      case $_ch in
+        2) exec "${PYTHON:-python3}" "$APP/gui/legacy/shav_gui.py" "$@" ;;
+        q|Q) exit 0 ;;
+        ''|1) PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}" exec "${PYTHON:-python3}" -m gui.main "$@" ;;
+        *) die "gui: неизвестный выбор: $_ch" ;;
+      esac
+    elif [ "$_g4" = 1 ]; then
       PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}" exec "${PYTHON:-python3}" -m gui.main "$@"
-    elif [ -f "$APP/gui/legacy/shav_gui.py" ]; then
+    elif [ "$_g3" = 1 ]; then
+      [ "$_inter" = 1 ] && echo "GUI: GTK4/libadwaita не найден — запускаю GTK3" >&2
       exec "${PYTHON:-python3}" "$APP/gui/legacy/shav_gui.py" "$@"
     else
-      die "GUI не установлен (нужен gui/main.py GTK4+libadwaita; Debian/Ubuntu: apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1)"
+      die "GUI не установлен ($_pyname): нужны python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1 (или GTK3)"
     fi ;;
 
   help|--help|-h)
@@ -1574,6 +1726,13 @@ case $cmd in
       echo "  ядро cpp: $("$APP/bin/shav-db" version)"
     else echo "  ядро cpp: не собрано (база — через lib/dbstore.py)"; fi
     echo "  по умолчанию: $(conf_get engine_default py) (ключ engine_default)"
+    # #127: какая именно копия запущена и что ещё лежит в PATH
+    echo "  запущен: $SELF"
+    _others=$(shav_other_copies)
+    if [ -n "$_others" ]; then
+      echo "  другие копии в PATH (проверь порядок PATH, type -a shav):"
+      for _o in $_others; do echo "    $_o"; done
+    fi
     exit 0 ;;
 
   doctor)
