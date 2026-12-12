@@ -107,6 +107,9 @@ class Shavd:
         self._serve_proc = None       # serve-процесс py-ядра (6.0-beta)
         self._serve_lock = asyncio.Lock()
         self._serve_ready = asyncio.Event()
+        # #124: постоянный serve-процесс Rust-ядра вместо CLI на каждый запрос
+        self._rs_proc = None
+        self._rs_lock = asyncio.Lock()
 
         # #34: очередь задач (минимальная версия: одна активная)
         self.tasks = {}               # id -> {path, engine, status, ts, report, error}
@@ -401,6 +404,57 @@ class Shavd:
         self._serve_ready.set()
         return proc
 
+    async def _rs_serve(self):
+        """#124: постоянный serve-процесс Rust-ядра.
+
+        Возвращает процесс или None, если ядро без serve (старая сборка).
+        Базу ядро загружает на первый запрос и держит между задачами.
+        """
+        if self._rs_proc is not None and self._rs_proc.returncode is None:
+            return self._rs_proc
+        core = os.environ.get("SHAV_CORE_RS") or str(
+            Path(__file__).resolve().parent.parent / "bin" / "shav-scan")
+        if not Path(core).exists():
+            return None
+        proc = await asyncio.create_subprocess_exec(
+            core, "serve", stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        self._rs_proc = proc
+        return proc
+
+    async def _rs_scan(self, path, opts):
+        """Скан через Rust serve. None — serve недоступен или ответил ошибкой,
+        тогда вызывающий откатывается на CLI-скан."""
+        db_path = os.environ.get("SHAV_DB", "")
+        if not db_path:
+            return None
+        dbfile = str(Path(db_path) / "signatures.db")
+        try:
+            proc = await self._rs_serve()
+        except Exception:
+            return None
+        if proc is None or proc.stdin is None or proc.stdout is None:
+            return None
+        req = {"cmd": "scan", "path": path, "db": dbfile, "opts": {}}
+        if opts.get("profile"):
+            req["opts"]["profile"] = opts["profile"]
+        try:
+            async with self._rs_lock:
+                proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+                await proc.stdin.drain()
+                line = await asyncio.wait_for(proc.stdout.readline(), 300)
+        except (ConnectionError, BrokenPipeError, asyncio.TimeoutError):
+            self._rs_proc = None
+            return None
+        try:
+            resp = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            self._rs_proc = None
+            return None
+        if not resp.get("contract"):
+            return None
+        return resp
+
     async def _task_runner(self, tid, path, engine):
         """#34: выполняет фоновую задачу (минимальная версия — через _scan)
         и фиксирует результат в self.tasks/событиях.
@@ -459,7 +513,22 @@ class Shavd:
         rev = self._db_rev()
         self._record_event("scan", {"path": path, "engine": engine, "db_revision": rev})
         if engine != "py":
-            # rсовый serve-режим ещё не готов: fallback на CLI-скан
+            # #124: сначала постоянный Rust serve — один процесс на все задачи.
+            # CLI остаётся запасным путём: старое ядро без serve или сбой связи.
+            resp = await self._rs_scan(path, opts)
+            if resp is not None:
+                for f in resp.get("findings", []) or []:
+                    fpath = f.get("path", "")
+                    detail = f.get("detail", "")
+                    sha = detail if (len(detail) == 64 and
+                                     all(c in "0123456789abcdef" for c in detail)) else \
+                        self._sha256_file(fpath)
+                    name = f.get("name") or ""
+                    self.record_verdict(sha, fpath, engine, "threat", 0,
+                                        [name] if name else None)
+                self._record_event("done", {"report": resp})
+                return {"ok": True, "report": resp, "engine": engine,
+                        "db_revision": rev}
             proc = await asyncio.create_subprocess_exec(
                 SHAV_CLI, "scan", path, "--json",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -549,6 +618,16 @@ class Shavd:
                 except Exception:
                     pass
             self._serve_proc = None
+        if self._rs_proc is not None and self._rs_proc.returncode is None:
+            try:
+                self._rs_proc.terminate()
+                await asyncio.wait_for(self._rs_proc.wait(), 3)
+            except Exception:
+                try:
+                    self._rs_proc.kill()
+                except Exception:
+                    pass
+            self._rs_proc = None
         self._serve_ready = asyncio.Event()
 
     async def _action(self, payload):

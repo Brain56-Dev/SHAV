@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# core-py/shav-core-py — ФЛАГМАНСКОЕ ядро shav-core-py 2.2.0 (Python 3, только stdlib).
+# core-py/shav-core-py — ФЛАГМАНСКОЕ ядро shav-core-py 3.0.0 (Python 3, только stdlib).
 # Версия ядра своя и не совпадает с версией связки shav.
 #
 # РОЛЬ В ПРОЕКТЕ (см. obsidian: «Ядро Python», docs/STRUCTURE.md)
@@ -77,9 +77,45 @@ import urllib.error
 import urllib.request
 import zipfile
 
-CORE_VERSION = "2.2.0"
+CORE_VERSION = "3.0.0"
 UA = f"shav-net/{CORE_VERSION}"
 SEVERITIES = ("low", "medium", "high", "critical")
+
+# ============================================================ PyEngine (#121)
+# Анализ одного файла вынесен в core-py/pyengine.py и включается явно:
+#   SHAV_PY_ENGINE=v2   — новый путь (структурированный результат, rule_id)
+#   пусто/что угодно    — старый путь, он же по умолчанию
+# Модуль не обязателен: standalone-ядра Конструктора и копии без pyengine.py
+# продолжают работать старым путём (об этом пишется предупреждение в stderr).
+PYENGINE = None
+ENGINE_V2 = False
+try:
+    _here = os.path.dirname(os.path.abspath(__file__))
+    for _cand in (_here, os.path.join(_here, "..", "core-py"),
+                  os.path.join(_here, "..", "lib", "shav", "core-py")):
+        _p = os.path.join(_cand, "pyengine.py")
+        if os.path.isfile(_p):
+            sys.path.insert(0, os.path.dirname(_p))
+            import pyengine as PYENGINE  # noqa: E402
+            break
+except Exception:
+    PYENGINE = None
+
+_want_v2 = (os.environ.get("SHAV_PY_ENGINE", "").strip().lower() == "v2")
+ENGINE_V2 = bool(_want_v2 and PYENGINE is not None)
+if _want_v2 and PYENGINE is None:
+    print("shav: SHAV_PY_ENGINE=v2: pyengine.py не найден, работаю старым путём",
+          file=sys.stderr)
+
+# sink находок и подавление печати для serve (#122): ответ строится из
+# структурированного результата, а не разбором собственного текста
+SINK = None
+QUIET = False
+REPORT = None
+SKIPS = None              # [{path, reason}] — только в режиме сбора (serve)
+_ENGINE = None            # экземпляр PyEngine на текущую задачу
+_SNAPSHOT = None          # снимок базы текущей задачи (#123)
+_DB_CACHE = {}            # путь -> (mtime_ns, size, revision, db)
 
 # Расширения для эвристики двойного расширения: последнее — исполняемое,
 # предыдущее — «безопасное» для пользователя (фото, документ, видео...).
@@ -163,7 +199,8 @@ class DB:
     ради старых вызовов: db[0] hashes, db[1] content, db[2] names,
     db[3] md5, db[4] byte-patterns."""
 
-    __slots__ = ("hashes", "content", "names", "md5", "bytes", "bad", "file")
+    __slots__ = ("hashes", "content", "names", "md5", "bytes", "bad", "file",
+                 "unsupported", "regex_failed")
 
     def __init__(self):
         self.hashes = {}
@@ -173,6 +210,10 @@ class DB:
         self.bytes = []
         self.bad = 0
         self.file = ""
+        # #123: неподдерживаемые типы считаем отдельно от ошибок загрузки —
+        # отчёт должен показывать, какие группы правил не применены
+        self.unsupported = {}
+        self.regex_failed = 0
 
     def __getitem__(self, i):
         return (self.hashes, self.content, self.names, self.md5, self.bytes)[i]
@@ -202,6 +243,7 @@ def _add_sig(db, kind, value, name, sev):
         return True
     sig = Sig(kind, value, name, sev)
     if kind in ("R", "F") and sig.rx is None:
+        db.regex_failed += 1
         return False
     if kind == "H":
         db.hashes[value.lower()] = (name, sev)
@@ -233,7 +275,10 @@ def load_db_sqlite(path):
     except sqlite3.Error as e:
         die(f"база sqlite не читается: {path} ({e})")
     for kind, value, name, sev in rows:
-        if kind not in ("H", "M", "B", "R", "F") or not _add_sig(db, kind, value, name, sev):
+        if kind not in ("H", "M", "B", "R", "F"):
+            db.unsupported[kind] = db.unsupported.get(kind, 0) + 1
+            continue
+        if not _add_sig(db, kind, value, name, sev):
             db.bad += 1
     return db
 
@@ -258,8 +303,12 @@ def load_db(path):
                 if not line or line.lstrip().startswith("#"):
                     continue
                 parts = line.split("|")
-                if len(parts) < 4 or parts[0] not in ("H", "M", "B", "R", "F"):
+                if len(parts) < 4:
                     db.bad += 1
+                    continue
+                if parts[0] not in ("H", "M", "B", "R", "F"):
+                    kind = parts[0] or "-"
+                    db.unsupported[kind] = db.unsupported.get(kind, 0) + 1
                     continue
                 kind, sev, name = parts[0], parts[-1], parts[-2]
                 value = "|".join(parts[1:-2])
@@ -524,11 +573,41 @@ def emit_line(line):
             OUT.append(line)
 
 
+def _rule_id(typ, name):
+    """Стабильный rule_id. Считает pyengine.py, если модуль на месте: id должен
+    совпадать у всех движков и не зависеть от запуска (#123)."""
+    if PYENGINE is not None:
+        return PYENGINE.rule_id(typ, name)
+    h = hashlib.sha256(("%s|%s" % (typ, name)).encode("utf-8", "replace")).hexdigest()
+    pref = {"hash": "H", "md5": "M", "byte": "B", "content": "R",
+            "name": "F", "heuristic": "E", "zip": "A", "tar": "A"}.get(typ, "X")
+    return "%s-%s" % (pref, h[:10])
+
+
+def _finding(path, name, sev, typ, detail):
+    if PYENGINE is not None:
+        return PYENGINE.finding(path, name, sev, typ, detail)
+    return {"rule_id": _rule_id(typ, name), "path": path, "name": name,
+            "severity": sev, "type": typ, "group": typ, "detail": detail}
+
+
 def emit_threat(path, name, sev, typ, detail):
     # Инвариант протокола: ровно 6 таб-полей (см. шапку файла).
     path = str(path).replace("\t", " ").replace("\n", " ")
     detail = str(detail).replace("\t", " ").replace("\n", " ")
-    emit_line(f"THREAT\t{path}\t{name}\t{sev}\t{typ}\t{detail}")
+    if SINK is not None:
+        SINK.append(_finding(path, name, sev, typ, detail))
+    if not QUIET:
+        emit_line(f"THREAT\t{path}\t{name}\t{sev}\t{typ}\t{detail}")
+
+
+def emit_skip(path, code, detail=""):
+    """Пропуск с машинной причиной: в текстовый протокол идёт как SKIP,
+    в структурированный отчёт — как {path, reason}."""
+    if SKIPS is not None:
+        SKIPS.append({"path": path, "reason": code})
+    if not QUIET and detail:
+        emit_line(f"SKIP\t{path}\t{detail}")
 
 
 class Stats:
@@ -538,6 +617,7 @@ class Stats:
         self.threats = 0
         self.cache_hits = 0
         self.cache_misses = 0
+        self.gaps = 0            # пропуски, из-за которых покрытие неполное
 
 
 def qmove(path, o):
@@ -842,6 +922,8 @@ def scan_file(path, db, o, st):
     """Один файл. Контракт: максимум один PROG, находки THREAT-ами,
     пропуск — SKIP с причиной. Кэш вердиктов работает только для обычных
     файлов (архивы дешёвее пересканировать целиком)."""
+    if _ENGINE is not None:
+        return _scan_file_v2(path, db, o, st)
     if o.progress:
         print(f"PROG\t{path}")
     if excluded(path, o.qu_dir) or excluded_glob(path, o.exclude):
@@ -859,17 +941,19 @@ def scan_file(path, db, o, st):
         if prev and prev[0] == size and prev[1] == md.st_mtime_ns:
             st.skipped += 1
             if o.progress:
-                print(f"SKIP\t{path}\tне изменился")
+                emit_skip(path, "unchanged", "не изменился")
             return
     if size > o.max_bytes:
         st.skipped += 1
+        st.gaps += 1
         if o.progress:
-            print(f"SKIP\t{path}\tкрупный файл ({size} байт)")
+            emit_skip(path, "too_large", f"крупный файл ({size} байт)")
         return
     if not os.access(path, os.R_OK):
         st.skipped += 1
+        st.gaps += 1
         if o.progress:
-            print(f"SKIP\t{path}\tне читается")
+            emit_skip(path, "unreadable", "не читается")
         return
 
     ckey = o.cache_key(md) if o.cache_path else None
@@ -888,8 +972,9 @@ def scan_file(path, db, o, st):
     hexd, findings = check_signatures(path, size, db, o)
     if hexd is None:
         st.skipped += 1
+        st.gaps += 1
         if o.progress:
-            print(f"SKIP\t{path}\tне читается")
+            emit_skip(path, "unreadable", "не читается")
         return
     st.scanned += 1
     if o.profile != "fast":
@@ -911,6 +996,78 @@ def scan_file(path, db, o, st):
             scan_tar(path, db, o, st, depth=o.arch_depth)
 
 
+def _scan_file_v2(path, db, o, st):
+    """Разбор файла через PyEngine (#121). Обход, кэш, прогресс, карантин и
+    архивы остаются здесь, в ядре; движок отвечает только за анализ."""
+    if o.progress and not QUIET:
+        print(f"PROG\t{path}")
+    if excluded(path, o.qu_dir) or excluded_glob(path, o.exclude):
+        st.skipped += 1
+        emit_skip(path, "excluded")
+        return
+    try:
+        md = os.stat(path)
+    except OSError:
+        st.skipped += 1
+        st.gaps += 1
+        emit_skip(path, "unreadable")
+        return
+    if not os.path.isfile(path):
+        st.skipped += 1
+        return
+    if o.state is not None and o.new_state is not None:
+        o.new_state[path] = (md.st_size, md.st_mtime_ns)
+        prev = o.state.get(path)
+        if prev and prev[0] == md.st_size and prev[1] == md.st_mtime_ns:
+            st.skipped += 1
+            if o.progress:
+                emit_skip(path, "unchanged", "не изменился")
+            return
+
+    ckey = o.cache_key(md) if o.cache_path else None
+    if ckey:
+        cached = o.cache_get(ckey)
+        if cached is not None:
+            _hexd, finds = cached
+            st.cache_hits += 1
+            st.scanned += 1
+            for name, sev, typ, det in finds:
+                emit_threat(path, name, sev, typ, det)
+            st.threats += len(finds)
+            return
+        st.cache_misses += 1
+
+    res = _ENGINE.analyse_file(path)
+    if not res["analysed"]:
+        st.skipped += 1
+        code = res.get("skipped") or "unreadable"
+        if code in ("too_large", "unreadable"):
+            st.gaps += 1
+        if o.progress and code in ("too_large", "unreadable"):
+            if code == "too_large":
+                emit_skip(path, code, f"крупный файл ({res.get('size', 0)} байт)")
+            else:
+                emit_skip(path, code, "не читается")
+        return
+    st.scanned += 1
+    for f in res["findings"]:
+        emit_threat(f["path"], f["name"], f["severity"], f["type"], f["detail"])
+    st.threats += len(res["findings"])
+    if ckey:
+        o.cache_put(ckey, res["sha256"],
+                    [(f["name"], f["severity"], f["type"], f["detail"])
+                     for f in res["findings"]])
+    if res["findings"] and o.quarantine:
+        qmove(path, o)
+    if o.profile != "fast":
+        low = path.lower()
+        if "zip" in HEUR and low.endswith(".zip"):
+            scan_zip(path, db, o, st, depth=o.arch_depth)
+        if "tar" in HEUR and (low.endswith(".tar") or low.endswith(
+                (".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))):
+            scan_tar(path, db, o, st, depth=o.arch_depth)
+
+
 def iter_files(path):
     """Обход дерева. Символьные ссылки не разворачиваем (петли и дубль-скан)."""
     if os.path.isdir(path) and not os.path.islink(path):
@@ -921,8 +1078,88 @@ def iter_files(path):
         yield path
 
 
+# ---------------------------------------------------------------- снимок базы
+def _db_snapshot(dbfile):
+    """База и её ревизия на текущую задачу (#123).
+
+    Ревизия фиксируется по содержимому файла, а не по времени: обновление базы
+    применяется к новым задачам. Кэш (mtime/size) экономит чтение базы в serve,
+    где запросы идут подряд.
+    """
+    ap = os.path.abspath(dbfile)
+    try:
+        st = os.stat(ap)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    hit = _DB_CACHE.get(ap)
+    if hit is not None and key is not None and hit[0] == key[0] and hit[1] == key[1]:
+        return hit[3], hit[2]
+    db = load_db(dbfile)
+    rev = sha256_file(dbfile) or "unknown"
+    if key is not None:
+        _DB_CACHE[ap] = (key[0], key[1], rev, db)
+    return db, rev
+
+
+def _init_engine(db, dbfile, rev, o):
+    """Поднять PyEngine, если включён SHAV_PY_ENGINE=v2 (#121)."""
+    global _ENGINE, _SNAPSHOT
+    _ENGINE = None
+    _SNAPSHOT = None
+    if not ENGINE_V2:
+        return
+    _SNAPSHOT = PYENGINE.Snapshot.from_db(db, rev, dbfile)
+    _ENGINE = PYENGINE.PyEngine(sys.modules[__name__], _SNAPSHOT,
+                                PYENGINE.Limits.from_options(o))
+
+
+def _db_desc(db, dbfile, rev):
+    if _SNAPSHOT is not None:
+        d = _SNAPSHOT.as_dict()
+        d["path"] = d.get("path") or dbfile
+        return d
+    return {"path": dbfile, "revision": rev, "sigs": len(db),
+            "bad": db.bad, "groups": {"H": len(db.hashes), "M": len(db.md5),
+                                     "B": len(db.bytes), "R": len(db.content),
+                                     "F": len(db.names)},
+            "unsupported": dict(db.unsupported)}
+
+
+def _coverage(db, o):
+    """Отчёт о покрытии правил: что применено, что нет и почему (#123)."""
+    if _ENGINE is not None:
+        return _ENGINE.coverage()
+    applied, skipped = [], []
+    for kind, coll in (("H", db.hashes), ("M", db.md5), ("B", db.bytes),
+                       ("F", db.names)):
+        if coll:
+            applied.append(kind)
+    if db.content:
+        if o.profile == "fast":
+            skipped.append({"group": "R", "reason": "profile=fast"})
+        else:
+            applied.append("R")
+    if o.profile == "fast":
+        for h in getattr(PYENGINE, "HEUR_GROUPS", ("dbl", "elf", "pe", "script",
+                                                   "entropy", "zipbomb")):
+            skipped.append({"group": "heur:%s" % h, "reason": "profile=fast"})
+        skipped.append({"group": "archives:zip", "reason": "profile=fast"})
+        skipped.append({"group": "archives:tar", "reason": "profile=fast"})
+    for kind in sorted(db.unsupported):
+        skipped.append({"group": kind, "reason": "тип не поддерживается",
+                        "count": db.unsupported[kind]})
+    return {"profile": o.profile, "groups_applied": applied,
+            "groups_skipped": skipped, "rules_total": len(db),
+            "rules_applied": max(0, len(db) - sum(db.unsupported.values())),
+            "rules_bad": db.bad, "unsupported_kinds": sorted(db.unsupported)}
+
+
 def run_scan(mode, args):
-    global HEUR
+    global HEUR, SINK, SKIPS, REPORT
+    SINK = [] if QUIET else None
+    SKIPS = [] if QUIET else None
+    REPORT = None
     o = Options()
     dbfile = None
     paths = []
@@ -998,14 +1235,15 @@ def run_scan(mode, args):
             die(f"check: файла нет: {f}")
         paths = [f]
     HEUR = o.heur
+    t0 = time.monotonic()
+    db, dbrev = _db_snapshot(dbfile)
     if o.cache_path:
-        o.dbsha = sha256_file(dbfile) or "-"
+        o.dbsha = dbrev if dbrev != "unknown" else "-"
         try:
             os.makedirs(os.path.dirname(o.cache_path) or ".", exist_ok=True)
         except OSError:
             o.cache_path = ""
-    t0 = time.monotonic()
-    db = load_db(dbfile)
+    _init_engine(db, dbfile, dbrev, o)
     if o.state_path:
         try:
             with open(o.state_path, encoding="utf-8") as f:
@@ -1015,17 +1253,19 @@ def run_scan(mode, args):
             o.state = {}
         o.new_state = {}
     files = []
-    missing = 0
+    missing_paths = []
     for p in paths:
         if mode == "check":
             files.append(p)
             continue
         if not os.path.exists(p):
             err(f"путь не найден, пропускаю: {p}")
-            print(f"ERR\tпуть не найден: {p}")
-            missing += 1
+            if not QUIET:
+                print(f"ERR\tпуть не найден: {p}")
+            missing_paths.append(p)
             continue
         files.extend(iter_files(p))
+    missing = len(missing_paths)
     if o.max_files and len(files) > o.max_files:
         files = files[:o.max_files]
     st = Stats()
@@ -1044,6 +1284,7 @@ def run_scan(mode, args):
                 st.threats += part.threats
                 st.cache_hits += part.cache_hits
                 st.cache_misses += part.cache_misses
+                st.gaps += part.gaps
         OUT.sort()
         for line in OUT:
             print(line)
@@ -1063,13 +1304,46 @@ def run_scan(mode, args):
         except OSError:
             pass
     secs = time.monotonic() - t0
-    print(f"DONE\tscanned={st.scanned}\tskipped={st.skipped}\t"
-          f"threats={st.threats}\tseconds={secs:.4f}\tcore=py\tprofile={o.profile}")
     if st.threats > 0:
         rc = 1
     if missing and st.scanned == 0:
         rc = 4
-    sys.exit(rc)
+    if not QUIET:
+        print(f"DONE\tscanned={st.scanned}\tskipped={st.skipped}\t"
+              f"threats={st.threats}\tseconds={secs:.4f}\tcore=py\tprofile={o.profile}")
+    if QUIET:
+        # #122: структурированный результат — единый источник для serve и
+        # будущих потребителей; текст выше остаётся совместимым адаптером CLI
+        errors = [{"path": p, "reason": "path_not_found"} for p in missing_paths]
+        if st.scanned == 0 and (missing_paths or st.gaps):
+            status = "error"
+        elif st.threats > 0:
+            status = "findings"
+        elif missing_paths or st.gaps:
+            status = "partial"
+        else:
+            status = "clean"
+        REPORT = {
+            "contract": getattr(PYENGINE, "CONTRACT", "shav-result/1"),
+            "ok": rc in (0, 1),
+            "status": status,
+            "rc": rc,
+            "engine": {"name": "pyengine" if _ENGINE is not None else "py-core",
+                       "version": CORE_VERSION, "profile": o.profile,
+                       "path": os.path.abspath(__file__)},
+            "db": _db_desc(db, dbfile, dbrev),
+            "coverage": _coverage(db, o),
+            "paths": list(paths),
+            "stats": {"scanned": st.scanned, "skipped": st.skipped,
+                      "threats": st.threats, "seconds": round(secs, 4),
+                      "cache_hits": st.cache_hits,
+                      "cache_misses": st.cache_misses,
+                      "gaps": st.gaps, "missing": len(missing_paths)},
+            "findings": list(SINK or []),
+            "skips": list(SKIPS or []),
+            "errors": errors,
+        }
+    return rc
 
 
 # ================================================================ самотест
@@ -1502,17 +1776,23 @@ def net_doctor(args):
 
 # ================================================================ диспетчер
 def cmd_serve(args):
-    """Serve-режим (6.0-beta): построчный JSON-RPC поверх scan/check.
+    """Serve-режим: построчный JSON-RPC поверх scan/check.
 
     Демон shavd держит ядро одним процессом и шлёт по одной JSON-строке:
       {"cmd":"scan"|"check","path":...,"db":...,"opts":{...}}
-    В opts поддерживаются ключи run_scan (cache, jobs, heur, max_mb, ...).
-    Ответ — одна JSON-строка: {"ok":true,"findings":[...],"stats":{...}}
-    или {"error":...}. Ядро НЕ перезапускается между запросами.
+    В opts поддерживаются ключи run_scan (cache, jobs, heur, max_mb, profile,
+    arch_depth, ...) и py_engine: "v1"|"v2" — выбор пути анализа (#121).
+
+    #122: ответ строится из структурированного результата, а не разбором
+    собственного текста. Совместимые поля (ok, rc, findings, stats) остаются,
+    добавляются contract, status, engine, db, coverage, skips, errors.
+    База остаётся загруженной между запросами; ревизия фиксируется на запрос
+    (#123), поэтому обновление базы не влияет на текущий скан.
     """
-    import contextlib
+    global QUIET, ENGINE_V2, SINK, SKIPS, REPORT
     base_db = None
     base_cache = None
+    QUIET = True
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -1542,11 +1822,14 @@ def cmd_serve(args):
         base_db = db
         if cache:
             base_cache = cache
+        pe = str(opts.get("py_engine", "")).strip().lower()
+        if pe in ("v1", "v2"):
+            ENGINE_V2 = (pe == "v2") and PYENGINE is not None
         a = ["--db", db]
         if cache:
             a += ["--cache", cache]
         for k in ("max_mb", "regex_kb", "jobs", "incremental", "max_files",
-                  "arch_depth"):
+                  "arch_depth", "profile"):
             if k in opts:
                 a += [f"--{k}", str(opts[k])]
         h = opts.get("heur")
@@ -1554,37 +1837,29 @@ def cmd_serve(args):
             a += ["--heur", h if isinstance(h, str) else ",".join(h)]
         if opts.get("quarantine"):
             a += ["--quarantine"]
-        if opts.get("progress"):
-            a += ["--progress"]
         a += [path]
         try:
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                rc = run_scan(req.get("cmd"), a)
-            out = buf.getvalue()
+            rc = run_scan(req.get("cmd"), a)
+            rep = REPORT
         except SystemExit as e:
-            rc = e.code if isinstance(e.code, int) else 1
-            out = buf.getvalue()
+            rc = e.code if isinstance(e.code, int) else 2
+            rep = REPORT
         except Exception as e:
             print(json.dumps({"error": f"{type(e).__name__}: {e}"},
                              ensure_ascii=False), flush=True)
             continue
-        findings = []
-        stats = {}
-        for ln in out.splitlines():
-            if ln.startswith("THREAT\t"):
-                parts = ln.split("\t")
-                findings.append({"path": parts[1] if len(parts) > 1 else "",
-                                 "name": parts[2] if len(parts) > 2 else "",
-                                 "severity": parts[3] if len(parts) > 3 else "",
-                                 "type": parts[4] if len(parts) > 4 else "",
-                                 "detail": parts[5] if len(parts) > 5 else ""})
-            elif ln.startswith("DONE\t"):
-                for kv in ln.split("\t")[1:]:
-                    if "=" in kv:
-                        k, v = kv.split("=", 1)
-                        stats[k] = v
-        resp = {"ok": True, "rc": rc, "findings": findings, "stats": stats}
+        if rep is None:
+            resp = {"contract": "shav-result/1", "ok": False, "rc": rc,
+                    "status": "error", "findings": [],
+                    "stats": {}, "errors": [{"path": path,
+                                             "reason": "scan_failed"}]}
+        else:
+            resp = dict(rep)
+            resp["rc"] = rc
+            resp["ok"] = rc in (0, 1)
+        resp.setdefault("findings", [])
+        resp.setdefault("stats", {})
+        resp["engine_mode"] = "v2" if ENGINE_V2 else "v1"
         print(json.dumps(resp, ensure_ascii=False), flush=True)
 
 
@@ -1602,7 +1877,7 @@ def main(argv):
     if cmd == "selftest":
         cmd_selftest(rest)
     if cmd == "scan" or cmd == "check":
-        run_scan(cmd, rest)
+        return run_scan(cmd, rest)
     if cmd == "net" and rest and rest[0] == "update":
         return net_update(rest[1:])
     if cmd == "net" and rest and rest[0] == "doctor":

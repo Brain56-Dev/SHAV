@@ -28,7 +28,7 @@
 ```json
 {
   "tool": "shav",
-  "version": "6.2.2",
+  "version": "6.3.0",
   "core": "py",
   "paths": ["/path"],
   "scanned": 1,
@@ -56,6 +56,62 @@
 - Диагностика ядра пишется в **stderr**, JSON — только в stdout.
 - `findings` — массив; у одного файла может быть несколько записей
   (содержимое + хэш) — это не «несколько файлов».
+
+## Внутренний контракт результата (shav-result/1)
+
+`serve` обоих ядер (py и rs) отвечает не текстом, а объектом контракта
+`shav-result/1`: демон и будущие потребители не разбирают `THREAT`/`DONE`.
+
+```json
+{
+  "contract": "shav-result/1",
+  "ok": true,
+  "status": "findings",
+  "rc": 1,
+  "engine": {"name": "pyengine", "version": "3.0.0", "profile": "deep"},
+  "db": {"path": "...", "revision": "<sha256>", "sigs": 2589, "bad": 0,
+         "unsupported": {}, "groups": {"H": 1179, "R": 1001, "F": 409}},
+  "coverage": {
+    "profile": "deep",
+    "groups_applied": ["H", "F", "R", "heur:dbl", "heur:elf", "heur:entropy"],
+    "groups_skipped": [{"group": "heur:script", "reason": "выключено --heur"}],
+    "rules_total": 2589, "rules_applied": 2589, "rules_bad": 0,
+    "unsupported_kinds": []
+  },
+  "paths": ["/path"],
+  "stats": {"scanned": 1, "skipped": 0, "threats": 1, "gaps": 0,
+            "seconds": 0.41, "cache_hits": 0, "cache_misses": 0},
+  "findings": [
+    {"rule_id": "R-146ec5e8e2", "path": "/path", "name": "EICAR-Test-String",
+     "severity": "high", "type": "content", "group": "R", "detail": "regex"}
+  ],
+  "skips": [{"path": "/path/big.bin", "reason": "too_large"}],
+  "errors": [{"path": "/nope", "reason": "path_not_found"}]
+}
+```
+
+Правила:
+
+- `status` — технический итог, отдельно от вердикта: `clean` (проверено,
+  находок нет), `findings` (есть находки), `partial` (проверено частично:
+  были пропуски по размеру или доступу), `error` (ни один файл не проверен).
+  Меньшее покрытие никогда не выдаётся за `clean`.
+- `findings[].rule_id` — стабильный идентификатор правила:
+  префикс типа (`H`, `M`, `B`, `R`, `F`, `E`) и 10 hex
+  `sha256("тип|имя")`. Считается одинаково в Python и Rust, поэтому отчёты
+  движков сравнимы по правилам, а не по тексту.
+- `db.revision` — sha256 файла базы, зафиксированный на старте задачи.
+  Обновление базы применяется к новым задачам; активный скан заканчивает
+  работу на своей ревизии, и кэш вердиктов другой ревизии не переиспользует.
+- `coverage.groups_skipped` — почему группа правил не применена:
+  `profile=fast`, `выключено --heur`, `тип не поддерживается` (для типов базы,
+  которых нет в движке). Пустой список означает полное покрытие.
+- Совместимые поля `ok`, `rc`, `findings`, `stats` сохранены: старые
+  потребители демона продолжают работать.
+
+Путь анализа Python-ядра переключается явно: `SHAV_PY_ENGINE=v2` включает
+`PyEngine` (`core-py/pyengine.py`), по умолчанию работает прежний путь.
+Формат CLI (`THREAT`/`DONE`, коды возврата) не меняется ни в одном режиме.
 
 ## GUI-бэкенд
 

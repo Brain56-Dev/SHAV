@@ -552,16 +552,16 @@ HV=$(sed -n 's/^VERSION="\([0-9][0-9.]*\(-alpha\|-beta\|-rc\)\{0,1\}\)".*/\1/p' 
 case $HV in [0-9]*.[0-9]*.[0-9]*) HVN=$HV ;; [0-9]*.[0-9]*-*) HVN=$HV ;; [0-9]*.[0-9]*) HVN=$HV ;; *) fail "4.6.1: версия связки странная: $HV" ;; esac
 ./shav version > "$T/ver24" 2>&1 || fail "4.6.1: shav version"
 grep -q "^shav $HV (связка)" "$T/ver24" || fail "4.6.1: нет строки версии связки"
-grep -q 'ядро py:.*shav-core-py 2.2.0' "$T/ver24" || fail "4.6.1: py-ядро не 2.2.0"
-grep -q 'ядро rs:.*shav-scan 0.5.1' "$T/ver24" || fail "4.6.1: rs-ядро не 0.5.1"
+grep -q 'ядро py:.*shav-core-py 3.0.0' "$T/ver24" || fail "4.6.1: py-ядро не 3.0.0"
+grep -q 'ядро rs:.*shav-scan 0.6.0' "$T/ver24" || fail "4.6.1: rs-ядро не 0.6.0"
 grep -q 'ядро cpp:.*shav-db 0.5.1' "$T/ver24" || fail "4.6.1: cpp-ядро не 0.5.1"
 grep -q "ядро py:.*$HV" "$T/ver24" && fail "4.6.1: py-ядро повторяет версию связки"
 grep -q "ядро rs:.*$HV" "$T/ver24" && fail "4.6.1: rs-ядро повторяет версию связки"
 grep -q "ядро cpp:.*$HV" "$T/ver24" && fail "4.6.1: cpp-ядро повторяет версию связки"
-grep -q 'CORE_VERSION = "2.2.0"' core-py/shav-core-py || fail "4.6.1: в py-ядре нет CORE_VERSION"
-grep -q 'shav-scan 0.5.1' core-rs/src/main.rs || fail "4.6.1: в rs-ядре нет версии 0.5.1"
+grep -q 'CORE_VERSION = "3.0.0"' core-py/shav-core-py || fail "4.6.1: в py-ядре нет CORE_VERSION"
+grep -q 'shav-scan 0.6.0' core-rs/src/main.rs || fail "4.6.1: в rs-ядре нет версии 0.6.0"
 grep -q 'shav-db 0.5.1' core-cpp/core.cpp || fail "4.6.1: в cpp-ядре нет версии 0.5.1"
-echo "   связка $HV, ядра py 2.2.0 · rs 0.5.1 · cpp 0.5.1, совпадений нет — ок"
+echo "   связка $HV, ядра py 3.0.0 · rs 0.6.0 · cpp 0.5.1, совпадений нет — ок"
 
 
 echo "== 25. 4.6.2: логотип-контур и удаление Windows из исходников"
@@ -672,7 +672,7 @@ def call(r):
 r1, d1 = call(req)
 r2, d2 = call(req)
 thr = r1.get("stats", {}).get("threats")
-if thr != "2":
+if int(thr) != 2:
     sys.exit("serve: threats=%r, ждём 2" % thr)
 # устойчивая метрика: берём лучший (минимальный) из нескольких тёплых замеров,
 # а не однократное сравнение — защита от флейка на нагруженной машине
@@ -686,7 +686,7 @@ if d1 <= 0 or d2 <= 0 or d1 / d2 < 2.0:
 proc.terminate()
 print("   serve: cold=%.3fs warm=%.3fs ratio=%.1fx threats=%s — ок" % (d1, d2, d1/d2, thr))
 PYEOF29
-echo "   serve py (bin/shav-core-py 2.2.0), повторный скан ускоряется — ок"
+echo "   serve py (bin/shav-core-py 3.0.0), повторный скан ускоряется — ок"
 
 
 echo "== 30. 6.0-beta: drill EICAR через демон < 5с и история вердиктов"
@@ -1100,5 +1100,144 @@ rc=0; PYTHON=/bin/false ./shav gui --gtk4 >/dev/null 2>"$P39/g.err" || rc=$?
 grep -q 'GTK4 недоступен' "$P39/g.err" || fail "gui --gtk4: нет причины отказа"
 ./shav help 2>/dev/null | grep -q 'shav uninstall' || fail "help без uninstall"
 echo "   uninstall/dry-run, другие копии в PATH, явный GTK — ок"
+
+echo "== 40. PyEngine: v2 совпадает с v1, serve отдаёт контракт (#121, #122)"
+P40="$T/p40"; mkdir -p "$P40/c"
+python3 - "$P40" <<'PYEOF40A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+(p / "c/eicar.com").write_bytes(
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+(p / "c/clean.txt").write_text("обычный текст без угроз\n")
+(p / "c/hit.txt").write_text("prefix needle-xyz suffix\n")
+(p / "c/photo.jpg.exe").write_text("MZ")
+(p / "db.txt").write_text(
+    "H|275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f|EICAR-Hash|high\n"
+    "R|needle-xyz|RegexOnly|high\n")
+PYEOF40A
+_thr() {  # $1 — env-строка (может быть пустой), дальше пути
+  local envs=$1; shift
+  env $envs SHAV_CONF=/dev/null python3 core-py/shav-core-py scan \
+      --db "$P40/db.txt" --heur none "$@" 2>/dev/null \
+    | awk -F'\t' '$1=="THREAT"{print $2"|"$3"|"$5}' | sort
+}
+_old=$(_thr "" "$P40/c")
+_new=$(_thr "SHAV_PY_ENGINE=v2" "$P40/c")
+[ -n "$_old" ] || fail "40: v1 не нашёл находок на корпусе"
+[ "$_old" = "$_new" ] || fail "40: v2 расходится с v1"
+# чистый каталог: оба пути дают rc=0 и ни одной находки
+mkdir -p "$P40/clean"; printf 'привет\n' > "$P40/clean/ok.txt"
+SHAV_CONF=/dev/null python3 core-py/shav-core-py scan --db "$P40/db.txt" \
+  --heur none "$P40/clean" >/dev/null 2>&1 || fail "40: v1 на чистом каталоге вернул не 0"
+SHAV_CONF=/dev/null SHAV_PY_ENGINE=v2 python3 core-py/shav-core-py scan \
+  --db "$P40/db.txt" --heur none "$P40/clean" >/dev/null 2>&1 \
+  || fail "40: v2 на чистом каталоге вернул не 0"
+# serve: структурированный ответ вместо разбора текста
+( printf '{"cmd":"scan","path":"%s","db":"%s","opts":{"py_engine":"v2","heur":"none"}}\n' \
+    "$P40/c" "$P40/db.txt"; sleep 0.4 ) \
+  | python3 core-py/shav-core-py serve > "$P40/serve.json" 2>"$P40/serve.err"
+python3 - "$P40/serve.json" <<'PYEOF40' || fail "40: контракт serve не выполнен"
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("contract") == "shav-result/1", d.get("contract")
+assert d.get("engine", {}).get("name") == "pyengine", d.get("engine")
+assert d.get("status") == "findings" and d.get("rc") == 1, (d.get("status"), d.get("rc"))
+st = d.get("stats") or {}
+assert st.get("scanned", 0) >= 3, st
+f = d.get("findings") or []
+assert f, "нет находок"
+ids = [x.get("rule_id", "") for x in f]
+assert all(re.fullmatch(r"[A-Z]-[0-9a-f]{10}", i) for i in ids), ids
+assert len(set(ids)) >= 2, ids
+cov = d.get("coverage") or {}
+assert "H" in cov.get("groups_applied", []), cov
+assert cov.get("rules_total") == 2, cov
+db = d.get("db") or {}
+assert re.fullmatch(r"[0-9a-f]{64}", db.get("revision", "")), db
+print("   контракт:", d["status"], "· rule_id:", ids[:3],
+      "· ревизия базы:", db["revision"][:12])
+PYEOF40
+echo "   v1=v2 на корпусе, serve отдаёт contract/rule_id/coverage — ок"
+echo "== 41. снимок базы: ревизия на скан, неприменённые группы (#123)"
+P41="$T/p41"; mkdir -p "$P41/c" "$P41/db" "$P41/state"
+printf 'prefix needle-xyz suffix\n' > "$P41/c/f.txt"
+printf 'R|needle-xyz|RegexOnly|high\n' > "$P41/db/signatures.db"
+SHAV_CONF=/dev/null python3 core-py/shav-core-py scan --db "$P41/db/signatures.db" \
+  --cache "$P41/state/v.cache" --heur none "$P41/c" 2>/dev/null | grep -q RegexOnly \
+  || fail "41: правило не сработало на первой ревизии"
+# новая ревизия базы: кэш старой не должен выдавать прежний вердикт
+printf 'R|needle-xyz|RegexOnly|high\nR|prefix|PrefixRule|medium\n' > "$P41/db/signatures.db"
+SHAV_CONF=/dev/null python3 core-py/shav-core-py scan --db "$P41/db/signatures.db" \
+  --cache "$P41/state/v.cache" --heur none "$P41/c" 2>/dev/null | grep -q PrefixRule \
+  || fail "41: скан взял кэш старой ревизии базы"
+# неподдерживаемый тип в базе виден в покрытии, а не молча теряется
+printf 'R|needle-xyz|RegexOnly|high\nZ|weird|Unknown|high\n' > "$P41/db/signatures.db"
+( printf '{"cmd":"scan","path":"%s","db":"%s","opts":{"heur":"none"}}\n' \
+    "$P41/c" "$P41/db/signatures.db"; sleep 0.4 ) \
+  | python3 core-py/shav-core-py serve > "$P41/serve.json" 2>/dev/null
+python3 - "$P41/serve.json" <<'PYEOF41' || fail "41: покрытие не показывает неприменённые группы"
+import json, sys
+d = json.load(open(sys.argv[1]))
+cov = d.get("coverage") or {}
+assert cov.get("unsupported_kinds") == ["Z"], cov
+sk = cov.get("groups_skipped", [])
+assert any(s.get("group") == "Z" and s.get("reason") == "тип не поддерживается"
+           for s in sk), sk
+print("   группа Z не применена и это видно; ревизия:",
+      (d.get("db") or {}).get("revision", "")[:12])
+PYEOF41
+( printf '{"cmd":"scan","path":"%s","db":"%s","opts":{"profile":"fast"}}\n' \
+    "$P41/c" "$P41/db/signatures.db"; sleep 0.3 ) \
+  | python3 core-py/shav-core-py serve > "$P41/fast.json" 2>/dev/null
+python3 - "$P41/fast.json" <<'PYEOF41F' || fail "41: fast не отметил причину пропуска regex"
+import json, sys
+d = json.load(open(sys.argv[1]))
+names = [f.get("name") for f in d.get("findings", [])]
+assert "RegexOnly" not in names, names
+sk = {s.get("group"): s.get("reason")
+      for s in d.get("coverage", {}).get("groups_skipped", [])}
+assert sk.get("R") == "profile=fast", sk
+print("   fast: regex не применён, причина в покрытии — ок")
+PYEOF41F
+echo "   ревизия базы и неприменённые группы видны в отчёте — ок"
+
+echo "== 42. Rust serve: два запроса одним процессом, rule_id как у py (#124)"
+if [ -x bin/shav-scan ]; then
+  P42="$T/p42"; mkdir -p "$P42/c"
+  python3 - "$P42" <<'PYEOF42A'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+(p / "c/eicar.com").write_bytes(
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+PYEOF42A
+  ( printf '{"cmd":"scan","path":"%s","db":"db/signatures.db"}\n' "$P42/c"
+    printf '{"cmd":"check","path":"%s","db":"db/signatures.db"}\n' "$P42/c/eicar.com"
+    sleep 0.5 ) | bin/shav-scan serve > "$P42/out.json" 2>"$P42/err"
+  [ "$(wc -l < "$P42/out.json")" = 2 ] \
+    || fail "42: serve писал в stdout лишнее или потерял ответ ($(cat "$P42/out.json" | head -3))"
+  ( printf '{"cmd":"scan","path":"%s","db":"db/signatures.db"}\n' "$P42/c"; sleep 0.4 ) \
+    | python3 core-py/shav-core-py serve > "$P42/py.json" 2>/dev/null
+  python3 - "$P42/out.json" "$P42/py.json" <<'PYEOF42' || fail "42: Rust serve не совпал с py"
+import json, sys
+rs = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+py = json.load(open(sys.argv[2]))
+assert len(rs) == 2, len(rs)
+assert all(d.get("contract") == "shav-result/1" for d in rs), rs
+assert rs[0]["engine"]["name"] == "rs-core", rs[0]["engine"]
+assert rs[0]["status"] == "findings" and rs[0]["rc"] == 1, rs[0]["status"]
+assert rs[0]["stats"]["scanned"] >= 1, rs[0]["stats"]
+by_name = lambda d: {f["name"]: f["rule_id"] for f in d.get("findings", [])}
+a, b = by_name(rs[0]), by_name(py)
+common = set(a) & set(b)
+assert common, (a, b)
+for n in common:
+    assert a[n] == b[n], (n, a[n], b[n])
+assert (rs[0].get("db") or {}).get("revision") == (py.get("db") or {}).get("revision"), \
+    (rs[0].get("db"), py.get("db"))
+print("   два ответа одного процесса, rule_id и ревизия базы совпадают с py — ок")
+PYEOF42
+else
+  echo "   bin/shav-scan нет — секция пропущена"
+fi
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

@@ -1,17 +1,19 @@
-// core-rs/src/main.rs — ядро СКАНА shav-scan 0.5.1 (Rust, только stdlib).
+// core-rs/src/main.rs — ядро СКАНА shav-scan 0.6.0 (Rust, только stdlib).
 // Версия ядра своя и не совпадает с версией связки shav.
 #![allow(dead_code)]
 // Роли: скан здесь; база — core-cpp (bin/shav-db); карантин/сеть/события — sh-связка пускача.
-// Компоненты: sha256, mini-regex (NFA/Pike VM), база сигнатур, сканер, карантин, selftest.
+// Компоненты: sha256, mini-regex (NFA/Pike VM), база сигнатур, сканер, карантин,
+// selftest, serve (постоянный процесс для shavd, #124).
 // Протокол вывода — тот же, что у C++-ядра (теги, разделитель \t):
 //   DB / THREAT / SKIP / PROG / DONE / SELFTEST / ERR
 // Коды возврата: 0 — чисто, 1 — найдены угрозы, 2 — ошибка.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -753,6 +755,7 @@ struct Stats {
     scanned: i64,
     skipped: i64,
     threats: i64,
+    gaps: i64,      // пропуски, из-за которых покрытие неполное (#122)
 }
 
 fn path_excluded(p: &str, qu_dir: &str) -> bool {
@@ -761,8 +764,61 @@ fn path_excluded(p: &str, qu_dir: &str) -> bool {
     Path::new(p).starts_with(q)
 }
 
+// --- сбор находок для serve (#122, #124): тот же emit_threat, но вместо
+// печати находка попадает в буфер, чтобы ответ собрать структурированно ---
+#[derive(Clone)]
+struct Finding {
+    path: String,
+    name: String,
+    sev: String,
+    typ: String,
+    detail: String,
+}
+
+thread_local! {
+    static COLLECT: RefCell<Option<Vec<Finding>>> = RefCell::new(None);
+    // serve не должен писать в stdout ничего, кроме ответов JSON
+    static QUIET: Cell<bool> = Cell::new(false);
+}
+
+fn set_quiet(v: bool) { QUIET.with(|q| q.set(v)); }
+fn quiet() -> bool { QUIET.with(|q| q.get()) }
+
+fn collect_on() {
+    COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
+}
+
+fn collect_take() -> Vec<Finding> {
+    COLLECT.with(|c| c.borrow_mut().take().unwrap_or_default())
+}
+
+fn rule_prefix(typ: &str) -> &'static str {
+    match typ {
+        "hash" => "H", "md5" => "M", "byte" => "B", "content" => "R",
+        "name" => "F", "heuristic" => "E", "zip" => "A", "tar" => "A", _ => "X",
+    }
+}
+
+// rule_id считается так же, как в pyengine.py: sha256("тип|имя")[:10],
+// поэтому один и тот же код правила у Python и Rust (#123).
+fn rule_id(typ: &str, name: &str) -> String {
+    let h = sha256_bytes(format!("{}|{}", typ, name).as_bytes());
+    format!("{}-{}", rule_prefix(typ), &h[..10])
+}
+
 fn emit_threat(path: &str, name: &str, sev: &str, typ: &str, detail: &str) {
-    println!("THREAT\t{}\t{}\t{}\t{}\t{}", path, name, sev, typ, detail);
+    let mut collected = false;
+    COLLECT.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Finding { path: path.to_string(), name: name.to_string(),
+                             sev: sev.to_string(), typ: typ.to_string(),
+                             detail: detail.to_string() });
+            collected = true;
+        }
+    });
+    if !collected {
+        println!("THREAT\t{}\t{}\t{}\t{}\t{}", path, name, sev, typ, detail);
+    }
 }
 
 // ==== FORGE: модули ядра (константы выставляет tools/coreforge.py) ====
@@ -775,6 +831,9 @@ pub const MOD_SELFTEST: bool = true;  // самопроверка
 pub const MOD_ENTROPY: bool = true;   // эвристика энтропии (упаковщики)
 pub const MOD_ELF: bool = true;       // ELF-сегменты W+X
 pub const MOD_DBL: bool = true;       // двойное расширение (photo.jpg.exe)
+pub const MOD_SERVE: bool = true;     // постоянный serve-режим для shavd (#124)
+
+const RS_VERSION: &str = "0.6.0";
 
 /// Энтропия Шеннона первых cap байт: 0.0..8.0. Упаковщики/шифрованные
 /// вставки дают >= 7.2. Файлы короче 4 КиБ не оцениваем — шум.
@@ -846,8 +905,8 @@ fn is_double_ext(name: &str) -> bool {
     parts[1..parts.len() - 1].iter().any(|p| SAFE.contains(p))
 }
 
-fn scan_file(path: &str, db: &Db, o: &Options) -> i32 {
-    if MOD_PROGRESS { println!("PROG\t{}", path); }
+fn scan_file(path: &str, db: &Db, o: &Options, gaps: &mut i64) -> i32 {
+    if MOD_PROGRESS && !quiet() { println!("PROG\t{}", path); }
     if path_excluded(path, &o.qu_dir) { return 0; }
     let md = match fs::metadata(path) {
         Ok(m) => m,
@@ -856,6 +915,7 @@ fn scan_file(path: &str, db: &Db, o: &Options) -> i32 {
     if !md.is_file() { return 0; }
     let size = md.len();
     if size > o.max_bytes {
+        *gaps += 1;
         if MOD_PROGRESS && o.progress {
             println!("SKIP\t{}\tкрупный файл ({} байт)", path, size);
         }
@@ -864,6 +924,7 @@ fn scan_file(path: &str, db: &Db, o: &Options) -> i32 {
     let hex = match sha256_file(path, o.max_bytes) {
         Some(h) => h,
         None => {
+            *gaps += 1;
             if MOD_PROGRESS && o.progress { println!("SKIP\t{}\tне читается", path); }
             return 0;
         }
@@ -956,7 +1017,8 @@ fn scan_dir(dir: &Path, db: &Db, o: &Options, st: &mut Stats) {
             scan_dir(&p, db, o, st);
         } else if meta.is_file() {
             st.scanned += 1;
-            st.threats += scan_file(&ps, db, o) as i64;
+            let n = scan_file(&ps, db, o, &mut st.gaps);
+            st.threats += n as i64;
         } else {
             st.skipped += 1;
         }
@@ -968,7 +1030,8 @@ fn scan_path(target: &str, db: &Db, o: &Options) -> Stats {
     let p = Path::new(target);
     if p.is_file() {
         st.scanned = 1;
-        st.threats = scan_file(target, db, o) as i64;
+        let n = scan_file(target, db, o, &mut st.gaps);
+        st.threats = n as i64;
         return st;
     }
     if !p.is_dir() {
@@ -1057,6 +1120,399 @@ fn selftest(o: &Options) -> i32 {
     if fails == 0 { 0 } else { 1 }
 }
 
+// ================================================================ serve (#124)
+// Постоянный процесс для shavd: демон шлёт по одной JSON-строке, ядро отвечает
+// JSON-строкой и не перезапускается. Сердечник stdlib-only, поэтому JSON
+// разбирается минимальным парсером ниже (serde нет).
+
+#[derive(Clone, Debug)]
+enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+struct JsonParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(s: &'a str) -> Self { JsonParser { b: s.as_bytes(), i: 0 } }
+
+    fn ws(&mut self) {
+        while self.i < self.b.len() && (self.b[self.i] as char).is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+
+    fn parse(&mut self) -> Result<Json, String> {
+        self.ws();
+        let v = self.value()?;
+        self.ws();
+        Ok(v)
+    }
+
+    fn value(&mut self) -> Result<Json, String> {
+        self.ws();
+        match self.b.get(self.i) {
+            None => Err("конец JSON".into()),
+            Some(b'{') => self.object(),
+            Some(b'[') => self.array(),
+            Some(b'"') => Ok(Json::Str(self.string()?)),
+            Some(b't') => { self.lit("true")?; Ok(Json::Bool(true)) }
+            Some(b'f') => { self.lit("false")?; Ok(Json::Bool(false)) }
+            Some(b'n') => { self.lit("null")?; Ok(Json::Null) }
+            Some(_) => self.number(),
+        }
+    }
+
+    fn lit(&mut self, s: &str) -> Result<(), String> {
+        if self.b[self.i..].starts_with(s.as_bytes()) {
+            self.i += s.len();
+            Ok(())
+        } else {
+            Err(format!("ожидалось {}", s))
+        }
+    }
+
+    fn object(&mut self) -> Result<Json, String> {
+        self.i += 1;
+        let mut out = Vec::new();
+        self.ws();
+        if self.b.get(self.i) == Some(&b'}') {
+            self.i += 1;
+            return Ok(Json::Obj(out));
+        }
+        loop {
+            self.ws();
+            let k = self.string()?;
+            self.ws();
+            if self.b.get(self.i) != Some(&b':') { return Err("нет ':'".into()); }
+            self.i += 1;
+            let v = self.value()?;
+            out.push((k, v));
+            self.ws();
+            match self.b.get(self.i) {
+                Some(b',') => { self.i += 1; }
+                Some(b'}') => { self.i += 1; break; }
+                _ => return Err("нет '}'".into()),
+            }
+        }
+        Ok(Json::Obj(out))
+    }
+
+    fn array(&mut self) -> Result<Json, String> {
+        self.i += 1;
+        let mut out = Vec::new();
+        self.ws();
+        if self.b.get(self.i) == Some(&b']') {
+            self.i += 1;
+            return Ok(Json::Arr(out));
+        }
+        loop {
+            out.push(self.value()?);
+            self.ws();
+            match self.b.get(self.i) {
+                Some(b',') => { self.i += 1; }
+                Some(b']') => { self.i += 1; break; }
+                _ => return Err("нет ']'".into()),
+            }
+        }
+        Ok(Json::Arr(out))
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let part = self.b.get(self.i..self.i + 4).ok_or("обрыв \\u")?;
+        let t = std::str::from_utf8(part).map_err(|e| e.to_string())?;
+        let v = u32::from_str_radix(t, 16).map_err(|e: std::num::ParseIntError| e.to_string())?;
+        self.i += 4;
+        Ok(v)
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        if self.b.get(self.i) != Some(&b'"') { return Err("нет строки".into()); }
+        self.i += 1;
+        let mut s = String::new();
+        while self.i < self.b.len() {
+            match self.b[self.i] {
+                b'"' => { self.i += 1; return Ok(s); }
+                b'\\' => {
+                    self.i += 1;
+                    let e = *self.b.get(self.i).ok_or("обрыв escape")?;
+                    self.i += 1;
+                    match e {
+                        b'"' => s.push('"'),
+                        b'\\' => s.push('\\'),
+                        b'/' => s.push('/'),
+                        b'b' => s.push('\u{8}'),
+                        b'f' => s.push('\u{c}'),
+                        b'n' => s.push('\n'),
+                        b'r' => s.push('\r'),
+                        b't' => s.push('\t'),
+                        b'u' => {
+                            let cp = self.hex4()?;
+                            // суррогатная пара \uD83D\uDE00
+                            if (0xD800..0xDC00).contains(&cp)
+                                && self.b.get(self.i) == Some(&b'\\')
+                                && self.b.get(self.i + 1) == Some(&b'u') {
+                                self.i += 2;
+                                let lo = self.hex4()?;
+                                let full = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                                s.push(char::from_u32(full).unwrap_or('\u{fffd}'));
+                            } else {
+                                s.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
+                            }
+                        }
+                        _ => return Err("неизвестный escape".into()),
+                    }
+                }
+                _ => {
+                    let start = self.i;
+                    while self.i < self.b.len()
+                        && self.b[self.i] != b'"' && self.b[self.i] != b'\\' {
+                        self.i += 1;
+                    }
+                    s.push_str(&String::from_utf8_lossy(&self.b[start..self.i]));
+                }
+            }
+        }
+        Err("незакрытая строка".into())
+    }
+
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.i;
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            if c.is_ascii_digit() || c == b'-' || c == b'+' || c == b'.'
+                || c == b'e' || c == b'E' {
+                self.i += 1;
+            } else {
+                break;
+            }
+        }
+        if start == self.i { return Err("не число".into()); }
+        let t = std::str::from_utf8(&self.b[start..self.i]).map_err(|e| e.to_string())?;
+        t.parse::<f64>().map(Json::Num).map_err(|e: std::num::ParseFloatError| e.to_string())
+    }
+}
+
+fn parse_json(s: &str) -> Result<Json, String> {
+    JsonParser::new(s).parse()
+}
+
+fn jget<'a>(v: &'a Json, key: &str) -> Option<&'a Json> {
+    match v {
+        Json::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+fn jstr(v: &Json, key: &str) -> Option<String> {
+    match jget(v, key) {
+        Some(Json::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn jnum(v: &Json, key: &str) -> Option<f64> {
+    match jget(v, key) {
+        Some(Json::Num(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+fn json_esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+fn respond_line(s: &str) {
+    println!("{}", s);
+    let _ = std::io::stdout().flush();
+}
+
+fn respond_error(msg: &str) {
+    respond_line(&format!(
+        "{{\"contract\":\"shav-result/1\",\"ok\":false,\"status\":\"error\",\
+         \"rc\":2,\"error\":\"{}\",\"findings\":[],\"stats\":{{}}}}",
+        json_esc(msg)));
+}
+
+fn db_mtime(path: &str) -> u64 {
+    fs::metadata(path).ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() * 1_000_000_000 + d.subsec_nanos() as u64)
+        .unwrap_or(0)
+}
+
+fn group_of(typ: &str) -> &'static str {
+    match typ {
+        "hash" => "H", "content" => "R", "name" => "F", "heuristic" => "E",
+        "zip" => "archives:zip", "tar" => "archives:tar", _ => "other",
+    }
+}
+
+fn scan_path_safe(target: &str, db: &Db, o: &Options) -> Result<Stats, String> {
+    let p = Path::new(target);
+    if p.is_file() { return Ok(scan_path(target, db, o)); }
+    if !p.is_dir() { return Err(format!("нет такого файла или папки: {}", target)); }
+    Ok(scan_path(target, db, o))
+}
+
+fn coverage_json(db: &Db, o: &Options) -> String {
+    let mut applied: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    if !db.hashes.is_empty() { applied.push("H".into()); }
+    if !db.name.is_empty() { applied.push("F".into()); }
+    if !db.content.is_empty() {
+        if o.profile == "fast" {
+            skipped.push("{\"group\":\"R\",\"reason\":\"profile=fast\"}".into());
+        } else {
+            applied.push("R".into());
+        }
+    }
+    for (name, present) in [("dbl", MOD_DBL), ("elf", MOD_ELF), ("entropy", MOD_ENTROPY)] {
+        let group = format!("heur:{}", name);
+        if !present {
+            skipped.push(format!("{{\"group\":\"{}\",\"reason\":\"выключено при сборке\"}}", group));
+        } else if o.profile == "fast" {
+            skipped.push(format!("{{\"group\":\"{}\",\"reason\":\"profile=fast\"}}", group));
+        } else {
+            applied.push(group);
+        }
+    }
+    for group in ["heur:pe", "heur:script", "heur:zipbomb", "archives:zip", "archives:tar"] {
+        skipped.push(format!(
+            "{{\"group\":\"{}\",\"reason\":\"не поддерживается движком rs\"}}", group));
+    }
+    let applied_s: Vec<String> = applied.iter().map(|g| format!("\"{}\"", g)).collect();
+    format!(
+        "{{\"profile\":\"{}\",\"groups_applied\":[{}],\"groups_skipped\":[{}],\
+         \"rules_total\":{},\"rules_applied\":{},\"rules_bad\":{},\"unsupported_kinds\":[]}}",
+        json_esc(&o.profile), applied_s.join(","), skipped.join(","),
+        db.total, db.total, db.bad)
+}
+
+fn serve_loop(base: &Options) -> ! {
+    let stdin = std::io::stdin();
+    set_quiet(true);
+    let mut db_cache: Option<(String, u64, String, Db)> = None;
+    let mut last_db = base.db.clone();
+    for line in stdin.lock().lines() {
+        let line = match line { Ok(l) => l, Err(_) => break };
+        let line = line.trim();
+        if line.is_empty() { continue; }
+        let req = match parse_json(line) {
+            Ok(v) => v,
+            Err(e) => { respond_error(&format!("не JSON: {}", e)); continue; }
+        };
+        let cmd = jstr(&req, "cmd").unwrap_or_default();
+        if cmd != "scan" && cmd != "check" {
+            respond_error("неизвестная serve-команда");
+            continue;
+        }
+        let path = jstr(&req, "path").unwrap_or_default();
+        if path.is_empty() { respond_error("нет path"); continue; }
+        let opts = jget(&req, "opts").cloned().unwrap_or(Json::Null);
+        let db_path = jstr(&req, "db")
+            .or_else(|| jstr(&opts, "db"))
+            .unwrap_or_else(|| last_db.clone());
+        if db_path.is_empty() { respond_error("нет db"); continue; }
+        last_db = db_path.clone();
+        let o = Options {
+            db: db_path.clone(),
+            qu_dir: base.qu_dir.clone(),
+            progress: false,
+            max_bytes: jnum(&opts, "max_mb")
+                .map(|v| (v as u64) * 1024 * 1024).unwrap_or(base.max_bytes),
+            regex_bytes: jnum(&opts, "regex_kb")
+                .map(|v| (v as usize) * 1024).unwrap_or(base.regex_bytes),
+            profile: jstr(&opts, "profile").unwrap_or_else(|| base.profile.clone()),
+        };
+        // база держится загруженной; ревизия фиксируется на запрос (#123, #124)
+        let mt = db_mtime(&db_path);
+        let reload = match &db_cache {
+            Some((p, m, _, _)) => p != &db_path || *m != mt,
+            None => true,
+        };
+        if reload {
+            match load_db(&db_path) {
+                Ok(d) => {
+                    let rev = sha256_file(&db_path, u64::MAX).unwrap_or_else(|| "unknown".into());
+                    db_cache = Some((db_path.clone(), mt, rev, d));
+                }
+                Err(e) => { respond_error(&e); continue; }
+            }
+        }
+        let db = &db_cache.as_ref().unwrap().3;
+        let rev = db_cache.as_ref().unwrap().2.clone();
+        let t0 = Instant::now();
+        collect_on();
+        let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scan_path_safe(&path, db, &o)
+        }));
+        let findings = collect_take();
+        let st = match started {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => { respond_error(&e); continue; }
+            Err(_) => { respond_error("ядро упало на этом пути"); continue; }
+        };
+        let secs = t0.elapsed().as_secs_f64();
+        let rc = if st.threats > 0 { 1 } else { 0 };
+        let status = if st.scanned == 0 && st.gaps > 0 {
+            "error"
+        } else if st.threats > 0 {
+            "findings"
+        } else if st.gaps > 0 {
+            "partial"
+        } else {
+            "clean"
+        };
+        let mut fj: Vec<String> = Vec::with_capacity(findings.len());
+        for f in &findings {
+            fj.push(format!(
+                "{{\"rule_id\":\"{}\",\"path\":\"{}\",\"name\":\"{}\",\
+                 \"severity\":\"{}\",\"type\":\"{}\",\"group\":\"{}\",\"detail\":\"{}\"}}",
+                rule_id(&f.typ, &f.name), json_esc(&f.path), json_esc(&f.name),
+                json_esc(&f.sev), json_esc(&f.typ), group_of(&f.typ), json_esc(&f.detail)));
+        }
+        let resp = format!(
+            "{{\"contract\":\"shav-result/1\",\"ok\":{ok},\"status\":\"{status}\",\
+             \"rc\":{rc},\"engine\":{{\"name\":\"rs-core\",\"version\":\"{ver}\",\
+             \"profile\":\"{prof}\"}},\
+             \"db\":{{\"path\":\"{dbp}\",\"revision\":\"{rev}\",\"sigs\":{sigs},\"bad\":{bad}}},\
+             \"coverage\":{cov},\"paths\":[\"{path}\"],\
+             \"stats\":{{\"scanned\":{sc},\"skipped\":{sk},\"threats\":{th},\
+             \"gaps\":{gaps},\"seconds\":{secs:.4}}},\
+             \"findings\":[{finds}],\"skips\":[],\"errors\":[]}}",
+            ok = if rc <= 1 { "true" } else { "false" },
+            status = status, rc = rc, ver = RS_VERSION,
+            prof = json_esc(&o.profile), dbp = json_esc(&o.db), rev = json_esc(&rev),
+            sigs = db.total, bad = db.bad,
+            cov = coverage_json(db, &o), path = json_esc(&path),
+            sc = st.scanned, sk = st.skipped, th = st.threats, gaps = st.gaps,
+            secs = secs, finds = fj.join(","));
+        respond_line(&resp);
+    }
+    exit(0)
+}
+
 // ================================================================ команды
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -1116,7 +1572,11 @@ fn main() {
 
     match cmd.as_str() {
         "version" => {
-            println!("shav-scan 0.5.1");
+            println!("shav-scan {}", RS_VERSION);
+        }
+        "serve" => {
+            if !MOD_SERVE { err_out("serve: модуль отключён в этом ядре"); exit(2); }
+            serve_loop(&o)
         }
         "selftest" => {
             if !MOD_SELFTEST { err_out("selftest: модуль отключён в этом ядре"); exit(2); }
@@ -1138,7 +1598,8 @@ fn main() {
             let abs = fs::canonicalize(&pos[0])
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| pos[0].clone());
-            let t = scan_file(&abs, &db, &co);
+            let mut gaps = 0i64;
+            let t = scan_file(&abs, &db, &co, &mut gaps);
             let sec = t0.elapsed().as_secs_f64();
             println!("DONE\tscanned=1\tskipped=0\tthreats={}\tseconds={:.3}\tcore=rs\tprofile={}", t, sec, o.profile);
             exit(if t > 0 { 1 } else { 0 });

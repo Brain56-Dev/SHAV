@@ -66,6 +66,8 @@ fi
 if [ -z "$ONLY" ] || [ "$ONLY" = py ]; then
   echo "[3/3] Python (ФЛАГМАН: скан, эвристики, сеть) → bin/shav-core-py"
   install -m 0755 core-py/shav-core-py bin/shav-core-py
+  # #121: движок анализа файла — отдельный модуль рядом с ядром
+  [ -f core-py/pyengine.py ] && install -m 0644 core-py/pyengine.py bin/pyengine.py || :
   command -v python3 >/dev/null 2>&1 || echo "! python3 не найден" >&2
 fi
 echo "готово:"; ls -1 bin

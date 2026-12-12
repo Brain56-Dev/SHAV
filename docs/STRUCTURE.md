@@ -92,8 +92,8 @@ regex не ломал поля.
 
 | Ядро | Файл | Версия |
 |---|---|---|
-| py  | `core-py/shav-core-py` | 2.2.0 |
-| rs  | `core-rs/src/main.rs`  | 0.5.1 |
+| py  | `core-py/shav-core-py` (+ `core-py/pyengine.py`) | 3.0.0 |
+| rs  | `core-rs/src/main.rs`  | 0.6.0 |
 | cpp | `core-cpp/core.cpp`    | 0.5.1 |
 
 Правило: выпуская релиз связки, версии ядер **не трогаем**. Поднимаем версию
