@@ -1070,4 +1070,35 @@ print("   движки:", ", ".join(sorted(ids)), "· находок:",
 PYEOF38
 echo "   сравнение движков: JSON с rule-level расхождениями — ок"
 
+echo "== 39. установка: uninstall, диагностика копий и выбор GUI (#127–#129)"
+P39="$T/p39"; mkdir -p "$P39/pref/bin" "$P39/pref/lib/shav/conf" "$P39/home"
+cp shav "$P39/pref/bin/shav"
+printf 'engine_default=py\n' > "$P39/pref/lib/shav/conf/shav.conf"
+cp -R lib "$P39/pref/lib/shav/"
+printf '%s\n' "$P39/pref/bin/shav" "$P39/pref/lib/shav" > "$P39/pref/lib/shav/.files"
+_out=$(HOME="$P39/home" "$P39/pref/bin/shav" uninstall --dry-run)
+printf '%s\n' "$_out" | grep -q "экземпляр: $P39/pref/bin/shav" || fail "uninstall: не показан экземпляр"
+printf '%s\n' "$_out" | grep -q 'dry-run: ничего не изменено' || fail "uninstall --dry-run: нет пометки"
+[ -x "$P39/pref/bin/shav" ] || fail "uninstall --dry-run удалил бинарник"
+HOME="$P39/home" "$P39/pref/bin/shav" uninstall >/dev/null || fail "uninstall: код возврата"
+[ -e "$P39/pref/bin/shav" ] && fail "uninstall оставил бинарник"
+[ -e "$P39/pref/lib/shav" ] && fail "uninstall оставил каталог"
+# без инвентаря — ничего не удаляем и код 1
+mkdir -p "$P39/x/lib/shav/bin"; cp shav "$P39/x/lib/shav/shav"; cp -R lib "$P39/x/lib/shav/"
+if "$P39/x/lib/shav/shav" uninstall >/dev/null 2>&1; then fail "uninstall без инвентаря вернул 0"; fi
+[ -e "$P39/x/lib/shav/shav" ] || fail "uninstall без инвентаря удалил файл"
+# version: запущенный путь и другие копии в PATH
+mkdir -p "$P39/a/bin" "$P39/b/bin" "$P39/a/lib" "$P39/b/lib"
+cp shav "$P39/a/shav"; cp shav "$P39/b/shav"
+cp lib/quarantine.sh "$P39/a/lib/"; cp lib/quarantine.sh "$P39/b/lib/"
+_out=$(PATH="$P39/a:$P39/b:$PATH" "$P39/b/shav" version 2>/dev/null)
+printf '%s\n' "$_out" | grep -q "запущен: $P39/b/shav" || fail "version: не показан запущенный путь"
+printf '%s\n' "$_out" | grep -q "$P39/a/shav" || fail "version: не показана другая копия"
+# gui: явный выбор при отсутствии python/GTK — внятная ошибка, а не молчаливый переход
+rc=0; PYTHON=/bin/false ./shav gui --gtk4 >/dev/null 2>"$P39/g.err" || rc=$?
+[ "$rc" = 2 ] || fail "gui --gtk4 без GTK4: код $rc"
+grep -q 'GTK4 недоступен' "$P39/g.err" || fail "gui --gtk4: нет причины отказа"
+./shav help 2>/dev/null | grep -q 'shav uninstall' || fail "help без uninstall"
+echo "   uninstall/dry-run, другие копии в PATH, явный GTK — ок"
+
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"
