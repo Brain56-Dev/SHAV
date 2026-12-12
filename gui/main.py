@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# gui/main.py — точка входа GUI shav 6.3.0 (GTK4 + libadwaita).
+# gui/main.py — точка входа GUI shav 6.4.0 (GTK4 + libadwaita).
 import sys
 
 import gi
@@ -13,7 +13,7 @@ from .window import ShavWindow
 
 APP_ID = "dev.brain56.shav"
 APP_NAME = "shav"
-APP_VERSION = "6.3.0"
+APP_VERSION = "6.4.0"
 
 
 class ShavApplication(Adw.Application):
@@ -80,6 +80,51 @@ def main(argv=None):
         app.connect("activate", _smoke_activate)
         app.run()
         return 0
+
+    if "--smoke-pages" in argv:
+        # Приёмка оболочки: все 12 страниц, широкое и узкое окно.
+        # Ошибка переключения любой страницы — ненулевой код возврата.
+        print(_gui_versions())
+        failures = []
+
+        def _pages_activate(a):
+            win = ShavWindow(a)
+            win.present()
+            app.win = win
+            names = list(win.pages)
+            it = iter(names)
+
+            def finish():
+                try:
+                    collapsed = win.nav.get_collapsed()
+                except Exception:
+                    collapsed = None
+                print("страниц: %d · переключено: %d · collapsed(760): %s" % (
+                    len(names), len(names) - len(list(it)), collapsed))
+                win.close()
+                a.quit()
+                return False
+
+            def step():
+                try:
+                    name = next(it)
+                except StopIteration:
+                    win.set_default_size(760, 900)
+                    GLib.timeout_add(400, finish)
+                    return False
+                try:
+                    win.go_page(name)
+                except Exception as e:
+                    failures.append("%s: %s" % (name, e))
+                    print("FAIL %s: %s" % (name, e))
+                return True
+
+            GLib.timeout_add(120, step)
+            GLib.timeout_add_seconds(40, lambda: (a.quit(), False)[-1])
+
+        app.connect("activate", _pages_activate)
+        app.run()
+        return 1 if failures else 0
 
     app.run()
     return 0

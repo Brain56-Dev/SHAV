@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-# gui/widgets.py — фабрики виджетов для экранов (6.1).
-from gi.repository import GdkPixbuf, Gio, GObject, Gtk
+# gui/widgets.py — компоненты «Центра защиты» по прототипу (6.3).
+#
+# Классы соответствуют CSS прототипа: .panel, .tile, .badge, .metric, .quick,
+# .notice, .empty, .kv, .settingsrow, .search-wrap. Страницы собираются из
+# ShavPage (заголовок раздела) и panel() — как в макете.
+import base64
+
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GObject, Gtk, Pango
 
 from . import styles
 
@@ -22,8 +28,8 @@ LOGO_PNG_B64 = (
 )
 
 
+# ================================================================ базовое
 def logo_texture(size=96):
-    import base64
     data = base64.b64decode(LOGO_PNG_B64)
     loader = GdkPixbuf.PixbufLoader.new()
     loader.write(data)
@@ -31,7 +37,6 @@ def logo_texture(size=96):
     pb = loader.get_pixbuf()
     if size and size != pb.get_width():
         pb = pb.scale_simple(size, size, GdkPixbuf.InterpType.NEAREST)
-    from gi.repository import Gdk
     return Gdk.Texture.new_for_pixbuf(pb)
 
 
@@ -44,32 +49,54 @@ def label(text="", cls=None, xalign=0.0, wrap=False, selectable=False):
     return lab
 
 
+def mono(text, selectable=True, ellipsize=False, wrap=False):
+    lab = Gtk.Label(label=str(text), xalign=0.0, selectable=selectable,
+                    wrap=wrap)
+    lab.get_style_context().add_class("mono")
+    if ellipsize:
+        lab.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+    return lab
+
+
+def path_label(text, ellipsize=True):
+    return mono(text, ellipsize=ellipsize)
+
+
 def card(spacing=8):
     b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
     b.get_style_context().add_class("card")
     return b
 
 
-def stat_card(title, value_class=""):
-    c = card()
-    c.get_style_context().add_class("card")
-    c.append(label(title, cls="card-title"))
-    v = label("", cls="card-value" + (" " + value_class if value_class else ""))
-    c.append(v)
-    return c, v
+def shav_card(spacing=8, cls="shav-card"):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    box.get_style_context().add_class(cls)
+    return box
+
+
+def tile(icon, size=20, px=20):
+    box = Gtk.Box()
+    box.get_style_context().add_class("shav-tile")
+    box.append(Gtk.Image(icon_name=icon, pixel_size=px))
+    box.set_valign(Gtk.Align.CENTER)
+    return box
+
+
+def chip(text, kind="muted"):
+    cls = {"ok": "shav-chip-ok", "warn": "shav-chip-warn",
+           "danger": "shav-chip-danger", "risk": "shav-chip-danger",
+           "muted": "shav-chip-muted"}.get(kind, "shav-chip-muted")
+    return label(text, cls="shav-chip " + cls, xalign=0.5)
+
+
+def badge(text, kind="muted"):
+    return chip(text, kind)
 
 
 def sev_badge(sev):
     sev = str(sev).lower() if sev else ""
-    # вердикт (threat) ≠ шкала severity: threat показываем как угрозу,
-    # неизвестное никогда не выдаём за clean
-    if sev in ("threat", "clean", "unknown"):
-        cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
-    else:
-        cls = styles.SEV_PILL.get(sev, styles.SEV_PILL["unknown"])
-    lbl = label(sev.upper() if sev else "", cls=cls, xalign=0.5)
-    # #55: текстовое пояснение для скринридера и пользователей без цветового
-    # восприятия — тяжесть читается независимо от цвета
+    lbl = label(sev.upper() if sev else "", cls=styles.SEV_PILL.get(
+        sev, styles.SEV_PILL["unknown"]), xalign=0.5)
     _explain = {"critical": "критическая угроза", "high": "высокая угроза",
                 "medium": "средняя угроза", "low": "низкая угроза",
                 "clean": "чисто", "threat": "угроза", "unknown": "неизвестно"}
@@ -82,6 +109,180 @@ def sev_badge(sev):
     return lbl
 
 
+# ================================================================ панели
+def panel(title, subtitle="", badge_widget=None, icon=None, spacing=10):
+    """Панель .panel: заголовок с иконкой, подпись, статус справа, тело.
+
+    Возвращает (card, body): тело — вертикальный Box для содержимого.
+    """
+    card_box = shav_card(spacing=0)
+    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    head.get_style_context().add_class("shav-panel-head")
+    titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    titles.set_hexpand(True)
+    title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+    if icon:
+        img = Gtk.Image(icon_name=icon, pixel_size=18)
+        img.get_style_context().add_class("shav-tile-icon")
+        title_row.append(img)
+    title_row.append(label(title, cls="shav-panel-title"))
+    titles.append(title_row)
+    if subtitle:
+        titles.append(label(subtitle, cls="shav-panel-sub", wrap=True))
+    head.append(titles)
+    if badge_widget is not None:
+        holder = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        holder.set_valign(Gtk.Align.START)
+        holder.append(badge_widget)
+        head.append(holder)
+    card_box.append(head)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    card_box.append(body)
+    return card_box, body
+
+
+def notice(kind, title, text=""):
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+    box.get_style_context().add_class("shav-notice")
+    if kind == "warn":
+        box.get_style_context().add_class("shav-notice-warn")
+    elif kind in ("risk", "error", "danger"):
+        box.get_style_context().add_class("shav-notice-risk")
+    icon = {"warn": "dialog-warning-symbolic",
+            "risk": "dialog-error-symbolic",
+            "error": "dialog-error-symbolic"}.get(kind, "dialog-information-symbolic")
+    box.append(Gtk.Image(icon_name=icon, pixel_size=18))
+    vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    vb.set_hexpand(True)
+    vb.append(label(title, cls="shav-notice-title", wrap=True))
+    if text:
+        vb.append(label(text, wrap=True))
+    box.append(vb)
+    return box
+
+
+def empty_state(icon, title, text="", actions=()):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    box.get_style_context().add_class("shav-empty")
+    box.set_halign(Gtk.Align.FILL)
+    inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    inner.set_halign(Gtk.Align.CENTER)
+    inner.append(tile(icon, px=22))
+    inner.append(label(title, cls="shav-empty-title", xalign=0.5))
+    if text:
+        lab = label(text, wrap=True, xalign=0.5)
+        lab.set_max_width_chars(70)
+        inner.append(lab)
+    for act in actions:
+        inner.append(act)
+    box.append(inner)
+    return box
+
+
+def state(text, kind="info"):
+    """Компактное состояние вместо данных (для списков)."""
+    icon = {"error": "dialog-error-symbolic", "loading": "content-loading-symbolic"
+            }.get(kind, "dialog-information-symbolic")
+    return notice("risk" if kind == "error" else kind, text)
+
+
+def kv(key, value_widget, monospace=False):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    box.get_style_context().add_class("shav-kv")
+    box.append(label(key, cls="shav-kv-key"))
+    if isinstance(value_widget, str):
+        value_widget = (mono(value_widget, wrap=True) if monospace
+                        else label(value_widget, cls="shav-kv-val", wrap=True))
+    box.append(value_widget)
+    return box
+
+
+def field(title, widget):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    box.append(label(title, cls="shav-card-sub"))
+    widget.set_hexpand(True)
+    box.append(widget)
+    return box
+
+
+def settings_row(title, subtitle, widget):
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row.get_style_context().add_class("shav-settingsrow")
+    vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    vb.set_hexpand(True)
+    vb.append(label(title))
+    if subtitle:
+        vb.append(label(subtitle, cls="shav-card-sub"))
+    row.append(vb)
+    widget.set_valign(Gtk.Align.CENTER)
+    row.append(widget)
+    return row
+
+
+# ================================================================ плитки
+def metric(icon, title, value="—", caption=""):
+    """Показатель .metric: плитка значка, подпись и крупное значение."""
+    box = shav_card(spacing=0, cls="shav-metric")
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+    row.append(tile(icon))
+    vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    vb.set_hexpand(True)
+    vb.append(label(title, cls="shav-metric-title"))
+    val = label(value, cls="shav-metric-value")
+    vb.append(val)
+    cap = label(caption, cls="shav-card-sub", wrap=True)
+    cap.set_visible(bool(caption))
+    vb.append(cap)
+    row.append(vb)
+    box.append(row)
+    return box, val, cap
+
+
+def quick(icon, title, subtitle, on_click=None, enabled=True):
+    btn = Gtk.Button(css_classes=["shav-quick"])
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row.append(tile(icon))
+    vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    vb.set_hexpand(True)
+    vb.append(label(title, cls="shav-quick-title"))
+    vb.append(label(subtitle, cls="shav-quick-sub", wrap=True))
+    row.append(vb)
+    row.append(Gtk.Image(icon_name="go-next-symbolic", pixel_size=14))
+    btn.set_child(row)
+    btn.set_sensitive(enabled)
+    if on_click is not None and enabled:
+        btn.connect("clicked", lambda _b: on_click())
+    return btn
+
+
+# прежнее имя фабрики
+tool = quick
+
+
+def search_field(placeholder):
+    entry = Gtk.SearchEntry(placeholder_text=placeholder)
+    entry.set_hexpand(True)
+    return entry
+
+
+def select(values, active=0):
+    dd = Gtk.DropDown.new_from_strings(list(values))
+    try:
+        dd.set_selected(active)
+    except Exception:
+        pass
+    return dd
+
+
+def section(title, subtitle=None):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.append(label(title, cls="shav-section"))
+    if subtitle:
+        box.append(label(subtitle, cls="shav-section-sub"))
+    return box
+
+
+# ================================================================ списки
 def scrolled(widget, width=-1, height=-1):
     sw = Gtk.ScrolledWindow()
     sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -92,7 +293,6 @@ def scrolled(widget, width=-1, height=-1):
 
 
 def clear_listbox(box):
-    """Удалить все строки ListBox, не полагаясь на remove_all (GTK < 4.12)."""
     if hasattr(box, "remove_all"):
         try:
             box.remove_all()
@@ -107,7 +307,6 @@ def clear_listbox(box):
 
 
 def clear_liststore(store):
-    """Удалить все элементы gio.ListStore без remove_all (GLib < 2.76)."""
     if hasattr(store, "remove_all"):
         try:
             store.remove_all()
@@ -118,8 +317,15 @@ def clear_liststore(store):
         store.remove(0)
 
 
+def clear_widget(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        nxt = child.get_next_sibling()
+        widget.remove(child)
+        child = nxt
+
+
 class Row(GObject.Object):
-    """Строка в gio.ListStore для ColumnView. Колонки задаются kwargs."""
     def __init__(self, **cols):
         super().__init__()
         self.__dict__.update(cols)
@@ -129,24 +335,21 @@ class Row(GObject.Object):
 
 
 def make_column_view(columns, rows=None):
-    """Единая фабрика таблиц ColumnView.
-
-    columns: list[(key, title, width)] — порядок колонок.
-    rows:    список dict с теми же ключами.
-    """
+    """Таблица .table: columns = [(key, title, width)]."""
     lst = Gio.ListStore.new(Row)
     if rows:
         for r in rows:
             lst.append(Row(**r))
     sel = Gtk.SingleSelection(model=lst)
     view = Gtk.ColumnView(model=sel, reorderable=False)
+    view.get_style_context().add_class("shav-table")
     for key, title, width in columns:
         factory = Gtk.SignalListItemFactory()
 
         def setup_cb(_fac, item):
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
                           spacing=8, margin_top=4, margin_bottom=4,
-                          margin_start=6, margin_end=6)
+                          margin_start=10, margin_end=10)
             lab = Gtk.Label(xalign=0.0, ellipsize=3)
             lab.set_hexpand(True)
             box.append(lab)
@@ -158,8 +361,7 @@ def make_column_view(columns, rows=None):
             row = item.get_item()
             value = row.get(_key) if row else ""
             if _key.endswith("_sev") or _key == "severity":
-                old = box.get_first_child()
-                box.remove(old)
+                box.remove(lab)
                 pill = sev_badge(value)
                 pill.set_halign(Gtk.Align.START)
                 box.append(pill)
@@ -193,3 +395,63 @@ def action_row(label_text, subtitle="", active=False, on_switch=None, key=None):
     box.append(sw)
     row.set_child(box)
     return row
+
+
+# ================================================================ страница
+class ShavPage(Gtk.Box):
+    """Рабочая страница: категория, заголовок, описание, действия, прокрутка.
+
+    Разметка повторяет .heading прототипа: сверху категория (.up), затем h1,
+    описание и кнопки справа. Содержимое складывается в self.body."""
+
+    def __init__(self, backend, title, subtitle="", eyebrow="ПАНЕЛЬ МОНИТОРИНГА"):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.backend = backend
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        inner.get_style_context().add_class("shav-page")
+        inner.set_margin_top(27)
+        inner.set_margin_bottom(24)
+        inner.set_margin_start(30)
+        inner.set_margin_end(30)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        titles.set_hexpand(True)
+        titles.append(label(eyebrow, cls="shav-eyebrow"))
+        titles.append(label(title, cls="shav-title", wrap=True))
+        if subtitle:
+            titles.append(label(subtitle, cls="shav-subtitle", wrap=True))
+        header.append(titles)
+        self.actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.actions.set_valign(Gtk.Align.START)
+        header.append(self.actions)
+        inner.append(header)
+
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=19)
+        inner.append(self.body)
+
+        self._inner = inner
+        target = inner
+        try:
+            clamp = Adw.Clamp()
+            clamp.set_maximum_size(1180)
+            clamp.set_tightening_threshold(760)
+            clamp.set_child(inner)
+            target = clamp
+        except Exception:
+            pass
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        sw.set_child(target)
+        sw.set_vexpand(True)
+        self.append(sw)
+
+    def add_action(self, widget):
+        self.actions.append(widget)
+        return widget
+
+    def refresh(self):
+        return None

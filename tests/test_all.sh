@@ -173,6 +173,9 @@ if python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("A
   GTK4_OK=1
   HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x900x24" \
     python3 -m gui.main --smoke || fail "GUI GTK4 smoke"
+  # оболочка «Центр защиты»: все 12 страниц и узкое окно (breakpoint)
+  HOME="$T/gui-home" GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 900x800x24" \
+    python3 -m gui.main --smoke-pages || fail "GUI: переключение 12 страниц"
   # ни одна страница не вызывает subprocess напрямую (только backend.py)
   for f in gui/pages/*.py; do
     grep -qE '^\s*(import subprocess|from subprocess)' "$f" && fail "GUI: $f зовёт subprocess напрямую"
@@ -182,7 +185,7 @@ if python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("A
   grep -q 'class TimelinePage' gui/pages/timeline.py || fail "GUI: нет timeline"
   grep -q 'class PassportPage' gui/pages/passport.py || fail "GUI: нет passport"
   grep -q 'class AnatomyPage' gui/pages/anatomy.py || fail "GUI: нет anatomy"
-  echo "GUI GTK4 smoke ok (backend.py + 12 страниц)"
+  echo "GUI GTK4 smoke ok (backend.py + 12 страниц центра защиты)"
 fi
 if [ "$GTK4_OK" = 0 ] && python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' 2>/dev/null \
    && command -v xvfb-run >/dev/null 2>&1; then

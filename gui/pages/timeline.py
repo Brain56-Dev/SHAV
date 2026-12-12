@@ -1,60 +1,77 @@
 #!/usr/bin/env python3
-# gui/pages/timeline.py — Лента времени: события по дням (6.1).
+# gui/pages/timeline.py — «Лента времени» по прототипу (6.3).
+import datetime
+
 from gi.repository import Gtk
 
 from ..protocol import Event
-from ..widgets import label, scrolled, sev_badge, clear_listbox
+from ..widgets import (ShavPage, badge, empty_state, label, panel, path_label,
+                       sev_badge)
 
 
-class TimelinePage(Gtk.Box):
+class TimelinePage(ShavPage):
     def __init__(self, backend):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                         margin_top=18, margin_bottom=18,
-                         margin_start=18, margin_end=18)
-        self.backend = backend
-        self.append(label("Лента времени", cls="shav-title"))
-        self.append(label("агрегация событий по дням", cls="shav-subtitle"))
+        super().__init__(backend, "Лента времени",
+                         "События защиты, сгруппированные по датам.",
+                         eyebrow="НАБЛЮДЕНИЕ")
         refresh = Gtk.Button(label="Обновить")
         refresh.connect("clicked", lambda _b: self.refresh())
-        self.append(refresh)
+        self.add_action(refresh)
 
-        self.view = Gtk.ListBox()
-        self.view.get_style_context().add_class("boxed-list")
-        self.append(scrolled(self.view))
+        self.panel_box, body = panel(
+            "История событий", "", icon="chronometer-symbolic")
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
+        body.append(self.content)
+        self.body.append(self.panel_box)
 
     def refresh(self):
-        clear_listbox(self.view)
+        from ..widgets import clear_widget
+        clear_widget(self.content)
+        try:
+            running = self.backend.daemon_running()
+        except Exception:
+            running = False
+        if not running:
+            self.content.append(empty_state(
+                "chronometer-symbolic", "История недоступна",
+                "Для истории событий нужен shavd."))
+            return
         try:
             events = [Event.from_json(e) for e in self.backend.events(1000)]
         except Exception:
             events = []
         if not events:
-            self.view.append(Gtk.Label(label="нет событий",
-                                       margin_top=10, margin_bottom=10))
+            self.content.append(empty_state(
+                "chronometer-symbolic", "История пока пуста",
+                "События будут собраны здесь по дням."))
             return
-        import datetime
         by_day = {}
         for ev in events:
             if not ev.ts:
                 continue
             day = datetime.datetime.fromtimestamp(ev.ts).strftime("%Y-%m-%d")
             by_day.setdefault(day, []).append(ev)
+
+        line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
+        line.get_style_context().add_class("shav-timeline")
         for day in sorted(by_day, reverse=True):
             evs = by_day[day]
-            head = Gtk.Label(label="%s — %d событий" % (day, len(evs)),
-                             xalign=0.0)
-            head.get_style_context().add_class("card-title")
-            self.view.append(Gtk.ListBoxRow(child=head))
+            line.append(label("%s · %d событий" % (day, len(evs)),
+                              cls="shav-card-title"))
             for ev in evs[:50]:
-                b = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
-                            margin_top=2, margin_bottom=2,
-                            margin_start=12, margin_end=12)
+                event = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                spacing=4)
+                event.get_style_context().add_class("shav-event")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
+                              spacing=8)
                 pill = {"threat": "high", "quarantine": "medium",
                         "verdict": "low"}.get(ev.ev, "clean")
-                b.append(sev_badge(pill))
-                vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-                vb.set_hexpand(True)
-                vb.append(label("%s %s" % (ev.ev, ev.path or ev.sha256[:16]),
-                                wrap=True))
-                b.append(vb)
-                self.view.append(Gtk.ListBoxRow(child=b))
+                row.append(sev_badge(pill))
+                row.append(label("%s" % (
+                    datetime.datetime.fromtimestamp(ev.ts).strftime("%H:%M:%S")
+                    if ev.ts else "—"), cls="shav-card-sub"))
+                row.append(label(ev.ev or "событие"))
+                event.append(row)
+                event.append(path_label(ev.path or ev.sha256[:24] or "—"))
+                line.append(event)
+        self.content.append(line)

@@ -1,52 +1,83 @@
 #!/usr/bin/env python3
-# gui/pages/settings.py — Настройки (6.1). Adw.ActionRow свичи.
-from gi.repository import Adw, Gtk
+# gui/pages/settings.py — «Настройки» по прототипу (6.3).
+#
+# Панели по группам, строки .settingsrow, черновик → сравнение → запись.
+from gi.repository import Gtk
 
-from ..widgets import label, scrolled, clear_listbox
+from ..widgets import (ShavPage, clear_widget, label, notice, panel,
+                       settings_row)
+
+GROUPS = (
+    ("Сканирование", "Настройки движка и предельных размеров.",
+     ("engine_default", "scan_max_file_mb", "regex_max_kb"), "scan"),
+    ("Реакция на находку", "",
+     ("on_detect_action", "on_detect_hook", "quarantine_dir"),
+     "security-high-symbolic"),
+)
 
 
-class SettingsPage(Gtk.Box):
+class SettingsPage(ShavPage):
     def __init__(self, backend):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                         margin_top=18, margin_bottom=18,
-                         margin_start=18, margin_end=18)
-        self.backend = backend
-        self.append(label("Настройки", cls="shav-title"))
-        self.append(label("ключи конфигурации shav", cls="shav-subtitle"))
+        super().__init__(backend, "Настройки",
+                         "Локальная конфигурация. Перед сохранением покажем "
+                         "изменения.", eyebrow="ПРИЛОЖЕНИЕ")
 
-        self.list = Gtk.ListBox()
-        self.list.get_style_context().add_class("boxed-list")
-        self.append(scrolled(self.list))
+        self.panels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=19)
+        self.body.append(self.panels)
 
-        save = Gtk.Button(label="Сохранить", css_classes=["suggested-action"])
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        save = Gtk.Button(label="Проверить и сохранить",
+                          css_classes=["suggested-action"])
         save.connect("clicked", self._save)
-        self.append(save)
+        footer.append(save)
+        reset = Gtk.Button(label="Сбросить черновик")
+        reset.connect("clicked", lambda _b: self.refresh())
+        footer.append(reset)
+        self.body.append(footer)
+
         self._entries = {}
+        self._current = {}
 
     def refresh(self):
-        clear_listbox(self.list)
-        self._current = self.backend.conf_list()
-        conf = self._current
-        if not conf:
-            self.list.append(Gtk.Label(label="конфигурация пуста",
-                                       margin_top=10, margin_bottom=10))
+        clear_widget(self.panels)
+        self._entries = {}
+        try:
+            self._current = self.backend.conf_list() or {}
+        except Exception:
+            self._current = {}
+        if not self._current:
+            self.panels.append(notice(
+                "risk", "Конфигурация не читается",
+                "Проверьте права на conf/shav.conf."))
             return
-        for k, v in conf.items():
-            row = Gtk.ListBoxRow()
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
-                          margin_top=8, margin_bottom=8,
-                          margin_start=12, margin_end=12)
-            lab = label(k, xalign=0.0)
-            lab.set_hexpand(True)
-            box.append(lab)
-            ent = Gtk.Entry(text=str(v))
-            box.append(ent)
-            self._entries[k] = ent
-            row.set_child(box)
-            self.list.append(row)
+
+        used = set()
+        for title, subtitle, keys, icon in GROUPS:
+            present = [k for k in keys if k in self._current]
+            if not present:
+                continue
+            used.update(present)
+            box, body = panel(title, subtitle, icon=icon)
+            for key in present:
+                body.append(self._row(key, self._current[key]))
+            self.panels.append(box)
+
+        rest = sorted(k for k in self._current if k not in used)
+        if rest:
+            box, body = panel("Дополнительно",
+                              "остальные ключи конфигурации",
+                              icon="emblem-system-symbolic")
+            for key in rest:
+                body.append(self._row(key, self._current[key]))
+            self.panels.append(box)
+
+    def _row(self, key, value):
+        ent = Gtk.Entry(text=str(value))
+        ent.set_width_chars(24)
+        self._entries[key] = ent
+        return settings_row(key, "", ent)
 
     def _diff(self):
-        """#56: черновик изменений: список ключей, которые изменятся."""
         diff = []
         for k, ent in self._entries.items():
             new = ent.get_text()
@@ -58,11 +89,8 @@ class SettingsPage(Gtk.Box):
     def _save(self, _b=None):
         diff = self._diff()
         if not diff:
-            win = self.get_root()
-            if hasattr(win, "toast"):
-                win.toast("изменений нет")
+            self._toast("изменений нет")
             return
-        # показываем diff и просим подтверждения — применяется только после
         lines = "\n".join("  %s: «%s» → «%s»" % (k, o, n) for k, o, n in diff)
         dlg = Gtk.AlertDialog(
             message="Сохранить настройки?",
@@ -79,12 +107,24 @@ class SettingsPage(Gtk.Box):
         if btn != 1:
             return
         diff = self._diff()
-        ok = 0
+        ok, failed = 0, []
         for k, _o, n in diff:
-            rc, out, err = self.backend.conf_set(k, n)
+            try:
+                rc, out, err = self.backend.conf_set(k, n)
+            except Exception:
+                rc, out, err = 2, "", "ошибка вызова"
             if rc == 0:
                 ok += 1
-        self._current = self.backend.conf_list()
+            else:
+                failed.append(k)
+        self._current = self.backend.conf_list() or {}
+        if failed:
+            self._toast("сохранено %d, ошибок %d: %s" % (
+                ok, len(failed), ", ".join(failed[:3])))
+        else:
+            self._toast("настройки сохранены (%d)" % ok)
+
+    def _toast(self, text):
         win = self.get_root()
-        if hasattr(win, "toast"):
-            win.toast("настройки сохранены (%d)" % ok)
+        if win is not None and hasattr(win, "toast"):
+            win.toast(text)
