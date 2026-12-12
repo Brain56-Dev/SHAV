@@ -12,7 +12,7 @@ class AboutPage(Gtk.Box):
                          margin_start=18, margin_end=18)
         self.backend = backend
         self.append(Gtk.Image.new_from_paintable(logo_texture(96)))
-        self.append(label("shav 6.2.1", cls="shav-title"))
+        self.append(label("shav 6.2.2", cls="shav-title"))
         self.append(label("сигнатурный антивирус на Python/Rust/C++",
                           cls="shav-subtitle"))
         self.text = label("", wrap=True, xalign=0.0, selectable=True)

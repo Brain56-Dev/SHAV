@@ -1,4 +1,4 @@
-# shav 6.2.1 — собственный антивирус
+# shav 6.2.2 — собственный антивирус
 
 Сигнатурный сканер для Linux (Arch и любой systemd-user): три ядра, карантин,
 плагины, русский TUI и GUI на GTK4 + libadwaita. Пускач `shav` не зависит от
@@ -16,7 +16,7 @@
 - **Логотип** — пиксельная морда волка в бейдже: `assets/shav-logo.svg`;
   варианты — `assets/brand/` (`wolf-a` графит, `wolf-b` бейдж, `wolf-c`
   ледяной). Ставится в меню и на рабочий стол.
-- **Версии ядер — свои:** связка 6.2.1, `shav-core-py` 2.2.0, `shav-scan`
+- **Версии ядер — свои:** связка 6.2.2, `shav-core-py` 2.2.0, `shav-scan`
   0.5.1, `shav-db` 0.5.1. Релиз связки версии ядер не поднимает — только то
   ядро, которое менялось. `shav version` печатает все четыре.
 
@@ -267,7 +267,7 @@ PKGBUILD в корне готов к отправке:
 ```bash
 git clone https://aur.archlinux.org/shav.git && cp PKGBUILD shav/ && cd shav \
   && makepkg --printsrcinfo > .SRCINFO && git add -A \
-  && git commit -m "6.2.1" && git push
+  && git commit -m "6.2.2" && git push
 ```
 
 ## История изменений
