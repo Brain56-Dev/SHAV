@@ -163,13 +163,25 @@ class DashboardPage(ShavPage):
             resp = self.backend.stats() or {}
         except Exception:
             resp = {}
-        st = Stats.from_json(resp.get("stats"))
+        if not isinstance(resp, dict):
+            resp = {}
+        # #142: отсутствие ответа — не то же самое, что достоверный ноль
+        stats_ok = resp.get("ok") is True
+        st = Stats.from_json(resp.get("stats") if stats_ok else None)
 
-        if not running:
-            self.hero_up.set_text("Демон не запущен")
-            self.hero_title.set_text("Активных угроз\nне зарегистрировано")
+        if not stats_ok:
+            self.hero_up.set_text("Источник статистики недоступен")
+            self.hero_title.set_text("Данные о защите\nне получены")
+            reason = str(resp.get("error") or "нет связи с демоном")
             self.hero_note.set_text(
-                "Журнал и живая защита недоступны. Показатели ниже получены "
+                "Не удалось прочитать показатели: %s. Значения не показаны, "
+                "чтобы не выдать отсутствие данных за отсутствие угроз." % reason)
+            self._set_badge(self.hero_badge, "Нет данных", "warn")
+        elif not running:
+            self.hero_up.set_text("Демон не запущен")
+            self.hero_title.set_text("Данные локального запуска")
+            self.hero_note.set_text(
+                "Журнал и живая защита недоступны. Показатели получены "
                 "локальным запуском, история не читается.")
             self._set_badge(self.hero_badge,
                             "Защита в реальном времени неактивна", "warn")
@@ -186,27 +198,40 @@ class DashboardPage(ShavPage):
                 "Проверено файлов: %d · событий: %d" % (st.files, st.events))
             self._set_badge(self.hero_badge, "Новых событий нет", "ok")
 
-        self.cards["files"].set_text(str(st.files))
-        self.cards["verdicts"].set_text(str(st.verdicts))
-        self.cards["threats"].set_text(str(st.threats))
-        self.cards["events"].set_text(str(st.events))
-        self.cards["daemon"].set_text(
-            ("%d мин" % (st.uptime_s // 60)) if st.uptime_s else
-            ("работает" if running else "—"))
+        if stats_ok:
+            self.cards["files"].set_text(str(st.files))
+            self.cards["verdicts"].set_text(str(st.verdicts))
+            self.cards["threats"].set_text(str(st.threats))
+            self.cards["events"].set_text(str(st.events))
+            self.cards["daemon"].set_text(
+                ("%d мин" % (st.uptime_s // 60)) if st.uptime_s else
+                ("работает" if running else "—"))
+        else:
+            for key in ("files", "verdicts", "threats", "events"):
+                self.cards[key].set_text("—")
+            self.cards["daemon"].set_text("работает" if running else "—")
         self.cards["trusted"].set_text("—")
         for val in self.cards.values():
             val.get_style_context().remove_class("shav-alert")
-        if st.threats:
+        if stats_ok and st.threats:
             self.cards["threats"].get_style_context().add_class("shav-alert")
 
-        self._set_row("daemon",
-                      "работает, история читается" if running
-                      else "не запущен: история недоступна",
-                      "ok" if running else "warn",
-                      "работает" if running else "недоступен")
-        self._set_row("journal",
-                      "%d событий · %d вердиктов" % (st.events, st.verdicts)
-                      if running else "недоступен без демона",
-                      "ok" if running else "warn",
-                      "журнал" if running else "недоступен")
+        if running and stats_ok:
+            self._set_row("daemon", "работает, история читается",
+                          "ok", "работает")
+            self._set_row("journal",
+                          "%d событий · %d вердиктов" % (st.events, st.verdicts),
+                          "ok", "журнал")
+        elif running:
+            self._set_row("daemon", "работает, статистика недоступна",
+                          "warn", "нет данных")
+            self._set_row("journal", "источник статистики недоступен",
+                          "warn", "недоступен")
+        else:
+            self._set_row("daemon", "не запущен: история недоступна",
+                          "warn", "недоступен")
+            self._set_row("journal",
+                          "локальный запуск: история не читается" if stats_ok
+                          else "недоступен без демона",
+                          "warn", "недоступен")
         self._set_row("live", "выключен в этой сборке", "muted", "неактивен")

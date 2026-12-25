@@ -29,6 +29,15 @@ printf '#!/bin/sh\nexec "$(dirname "$0")/shav" gui "$@"\n' > "$D/usr/bin/shav-gu
 chmod 755 "$D/usr/bin/shav-tui" "$D/usr/bin/shav-gui"
 
 install -m755 "$ROOT/bin/shav-db" "$ROOT/bin/shav-scan" "$ROOT/bin/shav-core-py" "$APP/bin/"
+# #139: PyEngine v2 — модуль рядом с ядром, иначе serve с SHAV_PY_ENGINE=v2
+# молча остаётся на старом py-core
+if [ -f "$ROOT/bin/pyengine.py" ]; then
+  install -m644 "$ROOT/bin/pyengine.py" "$APP/bin/pyengine.py"
+elif [ -f "$ROOT/core-py/pyengine.py" ]; then
+  install -m644 "$ROOT/core-py/pyengine.py" "$APP/bin/pyengine.py"
+else
+  echo "mkdeb: нет pyengine.py — сначала bash build.sh" >&2; exit 1
+fi
 install -m755 "$ROOT/daemon/shavd.py" "$APP/daemon/shavd.py"
 install -m755 "$ROOT/tui/shav_tui.py" "$APP/tui/shav_tui.py"
 cp -R "$ROOT/lib" "$ROOT/plugins" "$ROOT/gui" "$APP/"

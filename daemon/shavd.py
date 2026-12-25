@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS file_history(
     trust TEXT DEFAULT 'unknown',
     PRIMARY KEY(sha256)
 );
+CREATE TABLE IF NOT EXISTS meta(
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 """
 
 
@@ -113,7 +117,48 @@ class Shavd:
 
         # #34: очередь задач (минимальная версия: одна активная)
         self.tasks = {}               # id -> {path, engine, status, ts, report, error}
-        self._task_seq = 0
+        # #141: сквозной счётчик задач переживает перезапуск и очистку журнала
+        self._task_seq = self._load_task_seq()
+
+    def _load_task_seq(self):
+        """#141: последний выданный номер задачи.
+
+        Хранится в meta, поэтому ID не повторяются после перезапуска и после
+        очистки событий. Для старых баз без записи в meta учитываем
+        максимальный tN из сохранённых событий task_submit.
+        """
+        seq = 0
+        try:
+            row = self.db.execute(
+                "SELECT value FROM meta WHERE key='task_seq'").fetchone()
+            if row is not None:
+                seq = int(row["value"] or 0)
+        except (sqlite3.Error, ValueError, TypeError):
+            seq = 0
+        try:
+            rows = self.db.execute(
+                "SELECT payload FROM events WHERE kind='task_submit'").fetchall()
+        except sqlite3.Error:
+            rows = []
+        for r in rows:
+            try:
+                pl = json.loads(r["payload"]) or {}
+            except (ValueError, TypeError):
+                continue
+            tid = str(pl.get("task_id", ""))
+            if tid.startswith("t") and tid[1:].isdigit():
+                seq = max(seq, int(tid[1:]))
+        return seq
+
+    def _save_task_seq(self):
+        try:
+            self.db.execute(
+                "INSERT INTO meta(key, value) VALUES('task_seq', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(self._task_seq),))
+            self.db.commit()
+        except sqlite3.Error:
+            pass
 
     def _load_tasks_from_events(self):
         """#40: после перезапуска помечаем прежние активные задачи interrupted."""
@@ -148,6 +193,7 @@ class Shavd:
     def _task_submit(self, path, engine):
         self._task_seq += 1
         tid = "t%d" % self._task_seq
+        self._save_task_seq()
         ts = now()
         self.tasks[tid] = {"path": path, "engine": engine, "status": "queued",
                            "ts": ts, "report": None, "error": None}

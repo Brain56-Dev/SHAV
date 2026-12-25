@@ -121,7 +121,6 @@ cmd_quarantine() {
         break
       done < "$QU_MANIFEST"
       [ -n "$orig" ] || { echo "shav: не найдено в карантине: $id" >&2; return 1; }
-      mkdir -p -- "$(dirname -- "$orig")" 2>/dev/null || :
       dst=$orig; n=0
       while [ -e "$dst" ]; do n=$((n+1)); dst="$orig.restored$n"; done
       # #50: предпросмотр — показываем целевой путь и конфликт, ничего не пишем
@@ -133,6 +132,9 @@ cmd_quarantine() {
         fi
         return 0
       fi
+      # #143: каталог назначения создаём только при настоящем восстановлении,
+      # предпросмотр --dry-run не должен менять файловую систему
+      mkdir -p -- "$(dirname -- "$orig")" 2>/dev/null || :
       chmod 600 "$QU_DIR/$id" 2>/dev/null || :
       if mv -- "$QU_DIR/$id" "$dst"; then
         awk -F'|' -v i="$id" '$1 != i' "$QU_MANIFEST" > "$QU_MANIFEST.tmp" && mv -- "$QU_MANIFEST.tmp" "$QU_MANIFEST"

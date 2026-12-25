@@ -87,10 +87,10 @@ class Backend:
         finally:
             c.close()
 
-    def _cli(self, args, timeout=180):
+    def _cli(self, args, timeout=180, env=None):
         try:
             p = subprocess.run([find_shav()] + list(args), capture_output=True,
-                               text=True, timeout=timeout)
+                               text=True, timeout=timeout, env=env)
             return p.returncode, p.stdout or "", p.stderr or ""
         except FileNotFoundError:
             return 2, "", "shav не найден"
@@ -117,12 +117,34 @@ class Backend:
             cached = self._cache.get("stats")
             if cached and now - cached[0] < 500:
                 return cached[1]
-        resp = {}
+        # #142: отсутствие ответа и достоверный ноль — разные состояния.
+        # Ответ помечается ok/source; при отказе обоих транспортов — ok False,
+        # чтобы дашборд не показывал «угроз нет» вместо «данных нет».
+        resp = None
+        rpc_err = ""
         try:
-            resp = self._rpc({"cmd": "stats"}, timeout=5) or {}
-        except Exception:
-            rc, out, err = self._cli(["stats"])
-            resp = {"ok": True, "stats": self._parse_cli_stats(out)}
+            r = self._rpc({"cmd": "stats"}, timeout=5)
+            if not isinstance(r, dict):
+                raise ValueError("пустой ответ демона")
+            if r.get("ok") is False:
+                raise RuntimeError(r.get("error") or "демон вернул ошибку")
+            resp = {"ok": True, "source": "daemon", "stats": r.get("stats") or {}}
+        except Exception as e:  # noqa: BLE001 — причина уходит в UI
+            rpc_err = str(e) or type(e).__name__
+        if resp is None:
+            try:
+                rc, out, err = self._cli(["stats"])
+            except Exception as e:  # noqa: BLE001
+                rc, out, err = 2, "", str(e) or type(e).__name__
+            parsed = self._parse_cli_stats(out) if rc == 0 else {}
+            need = ("verdicts", "events", "files", "threats")
+            if rc == 0 and any(k in parsed for k in need):
+                resp = {"ok": True, "source": "cli", "stats": parsed}
+            else:
+                reason = (err.strip() or rpc_err or
+                          "локальный запуск не вернул показатели")
+                resp = {"ok": False, "source": "none", "stats": {},
+                        "error": reason}
         with self._lock:
             self._cache["stats"] = (now, resp)
         return resp
@@ -175,8 +197,11 @@ class Backend:
                 GLib.idle_add(cb, report.get("rc", 0), report)
             except Exception:
                 try:
+                    # #140: выбранное ядро передаётся локальному CLI
+                    env = dict(os.environ)
+                    env["SHAV_ENGINE"] = str(engine)
                     rc, out, err = self._cli(["scan", path, "--json"],
-                                             timeout=600)
+                                             timeout=600, env=env)
                     report = {}
                     try:
                         report = json.loads(out)
@@ -185,6 +210,17 @@ class Backend:
                     report["_rc_process"] = rc
                     report["_err"] = err.strip()
                     norm = self._normalize_report(report)
+                    # #140: если CLI молча подменил движок — явная ошибка,
+                    # а не unnoticed fallback на py
+                    if (engine and str(engine) not in ("py", "py-core")
+                            and norm.get("engine") != str(engine)):
+                        norm["rc"] = 2
+                        norm["ok"] = False
+                        msg = ("запрошено ядро %s, но локальный запуск "
+                               "использовал %s" % (engine,
+                                                   norm.get("engine") or "?"))
+                        norm["errmsg"] = ((norm.get("errmsg") + "; ")
+                                          if norm.get("errmsg") else "") + msg
                     GLib.idle_add(cb, norm.get("rc", 0), norm)
                 except Exception as e:
                     # #134: кнопка «Сканировать» не должна оставаться

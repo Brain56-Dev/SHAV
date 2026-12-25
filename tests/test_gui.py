@@ -8,8 +8,10 @@
   * «Настройки» перечитывают значения после записи.
 Запускается из tests/test_all.sh (секция 14) под xvfb-run.
 """
+import json
 import os
 import sys
+import time
 
 # запуск из корня: python3 tests/test_gui.py — пакет gui лежит рядом
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,9 +21,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 from gui.backend import Backend  # noqa: E402
+from gui.pages.dashboard import DashboardPage  # noqa: E402
 from gui.pages.live import LivePage  # noqa: E402
 from gui.pages.passport import PassportPage  # noqa: E402
 from gui.pages.settings import SettingsPage  # noqa: E402
@@ -166,11 +169,116 @@ def test_live_async():
           "живой монитор: недоступность показана")
 
 
+def _pump_until(pred, timeout=5.0):
+    """Крутит главный контекст GLib, пока условие не станет истинным."""
+    ctx = GLib.MainContext.default()
+    t0 = time.time()
+    while not pred() and time.time() - t0 < timeout:
+        while ctx.pending():
+            ctx.iteration(False)
+        time.sleep(0.01)
+    return pred()
+
+
+def test_backend_scan_engine():
+    """#140: локальный скан получает выбранное ядро и не подменяет его молча."""
+    be = Backend()
+    seen = {}
+
+    def no_rpc(req, timeout=10):
+        raise ConnectionError("демона нет")
+
+    def fake_cli(args, timeout=180, env=None):
+        seen["env"] = dict(env or {})
+        seen["args"] = list(args)
+        core = seen.get("core", "py")
+        return (0, json.dumps({"core": core, "scanned": 1, "threats": 0}), "")
+
+    be._rpc = no_rpc
+    be._cli = fake_cli
+    got = []
+    be.scan("/tmp/none", "rs", cb=lambda rc, norm: got.append((rc, norm)))
+    _pump_until(lambda: bool(got))
+    check(seen["env"].get("SHAV_ENGINE") == "rs",
+          "backend: выбранное ядро передано локальному CLI (#140)")
+    check(bool(got) and got[0][0] == 2
+          and "запрошено ядро rs" in got[0][1].get("errmsg", ""),
+          "backend: подмена rs→py — явная ошибка (#140)")
+
+    got.clear()
+    seen["core"] = "rs"
+    be.scan("/tmp/none", "rs", cb=lambda rc, norm: got.append((rc, norm)))
+    _pump_until(lambda: bool(got))
+    check(bool(got) and got[0][0] == 0
+          and got[0][1].get("engine") == "rs",
+          "backend: локальный CLI с Rust возвращает движок rs (#140)")
+
+
+def test_backend_stats_down():
+    """#142: отказ обоих транспортов не выглядит достоверным нулём."""
+    be = Backend()
+
+    def no_rpc(req, timeout=10):
+        raise ConnectionError("демона нет")
+
+    def fail_cli(args, timeout=180, env=None):
+        return (2, "", "нет доступа")
+
+    be._rpc = no_rpc
+    be._cli = fail_cli
+    r = be.stats()
+    check(r.get("ok") is False and r.get("error"),
+          "backend: отказ статистики — ok False с причиной (#142)")
+
+
+def test_dashboard_states():
+    """#142: дашборд различает сбой источника, достоверный ноль и восстановление."""
+    class StubDash:
+        def __init__(self, running, resp):
+            self.running = running
+            self.resp = resp
+
+        def daemon_running(self):
+            return self.running
+
+        def stats(self):
+            return self.resp
+
+    page = DashboardPage(StubDash(True, {"ok": False, "source": "none",
+                                          "error": "нет связи", "stats": {}}))
+    page.refresh()
+    check(page.cards["threats"].get_text() == "—",
+          "сводка: сбой источника не показывает 0 угроз (#142)")
+    check("не получены" in page.hero_title.get_text(),
+          "сводка: сбой источника подписан в герое (#142)")
+
+    page.backend = StubDash(True, {"ok": True, "source": "daemon",
+                                   "stats": {"threats": 0, "files": 3,
+                                             "events": 5, "verdicts": 2,
+                                             "uptime_s": 60}})
+    page.refresh()
+    check(page.cards["threats"].get_text() == "0"
+          and page.cards["files"].get_text() == "3",
+          "сводка: достоверный ноль показывается числом (#142)")
+    check("не зарегистрировано" in page.hero_title.get_text(),
+          "сводка: после восстановления источника предупреждение снято (#142)")
+
+    page.backend = StubDash(False, {"ok": True, "source": "cli",
+                                    "stats": {"threats": 0, "files": 1,
+                                              "events": 0, "verdicts": 0}})
+    page.refresh()
+    check("локального запуска" in page.hero_title.get_text(),
+          "сводка: локальный источник подписан (#142)")
+
+
 def main():
     test_passport()
     test_backend_errors()
     test_settings_refresh()
     test_live_async()
+    test_backend_scan_engine()
+    test_backend_stats_down()
+    test_dashboard_states()
     if FAILS:
         print("GUI-ПРОВЕРКИ: FAIL (%d)" % len(FAILS))
         return 1

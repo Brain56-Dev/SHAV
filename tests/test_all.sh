@@ -992,7 +992,11 @@ SHAVD_SOCKET="$SK35" python3 - <<'PYEOF35D' || fail "аудит: длинный 
 import os, socket, sys
 sk = os.environ["SHAVD_SOCKET"]
 c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(20); c.connect(sk)
-c.sendall(b'{"cmd":"ping","pad":"' + b"x"*200000 + b'"}\n')
+try:
+    c.sendall(b'{"cmd":"ping","pad":"' + b"x"*200000 + b'"}\n')
+except (BrokenPipeError, ConnectionResetError):
+    # демон уже ответил JSON-ошибкой и закрыл соединение, пока клиент дописывал
+    pass
 resp = c.recv(4096).decode("utf-8", "replace")
 c.close()
 if '"error"' not in resp:
@@ -1021,11 +1025,24 @@ DEB=$(ls "$T/p36-deb"/*.deb 2>/dev/null | head -1)
 dpkg-deb -f "$DEB" Package | grep -qx 'shav' || fail "пакеты: Package в control"
 dpkg-deb -c "$DEB" | grep -q './usr/bin/shav$' || fail "пакеты: нет /usr/bin/shav"
 dpkg-deb -c "$DEB" | grep -q './usr/lib/shav/bin/shav-scan$' || fail "пакеты: нет ядра скана"
+dpkg-deb -c "$DEB" | grep -q './usr/lib/shav/bin/pyengine.py$' || fail "пакеты: нет pyengine.py (#139)"
 dpkg-deb -c "$DEB" | grep -q './usr/share/shav/db/signatures.db$' || fail "пакеты: нет базы"
 # установленное дерево работает: версия и самотест из распакованного .deb
 dpkg-deb -x "$DEB" "$T/p36-root" || fail "пакеты: dpkg-deb -x"
 PATH="$T/p36-root/usr/bin:$PATH" SHAV_CONF="$T/p36-c.conf" SHAV_DB="$T/p36-db" \
   SHAV_STATE="$T/p36-st" shav selftest >/dev/null || fail "пакеты: selftest из .deb"
+# #139: установленный пакет вне дерева поднимает PyEngine v2 при SHAV_PY_ENGINE=v2
+printf 'hello\n' > "$T/p36-clean.txt"
+( printf '{"cmd":"scan","path":"%s","db":"%s","opts":{"heur":"none"}}\n' \
+    "$T/p36-clean.txt" "$T/p36-root/usr/share/shav/db/signatures.db"; sleep 0.4 ) \
+  | SHAV_PY_ENGINE=v2 "$T/p36-root/usr/lib/shav/bin/shav-core-py" serve \
+    > "$T/p36-serve.json" 2>"$T/p36-serve.err"
+python3 - "$T/p36-serve.json" <<'PYEOF36' || fail "пакеты: SHAV_PY_ENGINE=v2 в .deb не поднял pyengine (#139)"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("engine", {}).get("name") == "pyengine", d.get("engine")
+print("   .deb: pyengine.py на месте, serve v2:", d["engine"]["name"])
+PYEOF36
 echo "   архив без git, .deb и запуск из пакета — ок"
 
 echo "== 37. профили скана: fast без regex/эвристик, deep с ними (#125)"
@@ -1245,5 +1262,122 @@ PYEOF42
 else
   echo "   bin/shav-scan нет — секция пропущена"
 fi
+
+echo "== 43. аудит 6.4.1: ID задач shavd и dry-run карантина (#141, #143)"
+P43="$T/p43"; mkdir -p "$P43/db" "$P43/state" "$P43/run"
+cp db/signatures.db "$P43/db/signatures.db"
+printf 'hello\n' > "$P43/f.txt"
+python3 - "$P43" "$PWD" <<'PYEOF43'
+import json, os, socket, sqlite3, subprocess, sys, time
+p, root = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+env.update({"SHAV_DB": p + "/db", "SHAV_STATE": p + "/state",
+            "XDG_RUNTIME_DIR": p + "/run",
+            "PATH": root + "/bin:" + env.get("PATH", "")})
+shav = os.path.join(root, "shav")
+sk = os.path.join(p, "run", "shav.sock")
+
+def run(*args):
+    return subprocess.run([shav] + list(args), env=env,
+                          capture_output=True, text=True)
+
+def rpc(req, timeout=10):
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.settimeout(timeout)
+    c.connect(sk)
+    c.sendall((json.dumps(req) + "\n").encode())
+    buf = b""
+    while b"\n" not in buf:
+        ch = c.recv(65536)
+        if not ch:
+            break
+        buf += ch
+    c.close()
+    return json.loads(buf.decode("utf-8", "replace").splitlines()[0])
+
+def start():
+    r = run("daemon", "start")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    for _ in range(80):
+        try:
+            if rpc({"cmd": "ping"}, 2).get("ok"):
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise AssertionError("демон не поднялся")
+
+def stop():
+    r = run("daemon", "stop")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+
+def submit():
+    r = rpc({"cmd": "task_submit", "path": os.path.join(p, "f.txt"),
+             "engine": "py"})
+    assert r.get("ok") and r.get("task_id"), r
+    tid = r["task_id"]
+    for _ in range(120):
+        t = rpc({"cmd": "task_get", "id": tid}).get("task") or {}
+        if t.get("status") in ("done", "error", "interrupted"):
+            return tid
+        time.sleep(0.1)
+    raise AssertionError("задача не завершилась")
+
+start()
+t1 = submit()
+stop(); start()
+t2 = submit()
+assert t2 != t1, (t1, t2)
+# обрыв: незавершённая задача старого журнала и потеря meta не дают повторить ID
+stop()
+hdb = os.path.join(p, "state", "history.db")
+db = sqlite3.connect(hdb)
+db.execute("INSERT INTO events(ts, kind, payload) VALUES(?,?,?)",
+           (time.time(), "task_submit",
+            json.dumps({"task_id": "t97", "path": p + "/f.txt",
+                        "engine": "py"})))
+db.execute("DELETE FROM meta WHERE key='task_seq'")
+db.commit(); db.close()
+start()
+tasks = {t["id"]: t["status"] for t in rpc({"cmd": "task_list"}).get("tasks", [])}
+assert tasks.get("t97") == "interrupted", tasks
+t3 = submit()
+assert t3 not in (t1, t2, "t97"), (t1, t2, t3)
+# очистка журнала не должна освобождать старые ID
+stop()
+db = sqlite3.connect(hdb)
+db.execute("DELETE FROM events")
+db.commit(); db.close()
+start()
+t4 = submit()
+assert t4 not in (t1, t2, t3, "t97"), (t1, t2, t3, t4)
+stop()
+print("   #141: ID задач не повторяются:", t1, t2, t3, t4)
+PYEOF43
+
+# #143: dry-run restore не создаёт каталог и не трогает карантин
+P43Q="$T/p43-q"; QS="$P43Q/state"; QF="$P43Q/src/x.bin"
+mkdir -p "$P43Q/src"
+printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$QF"
+qid=$(SHAV_STATE="$QS" sh -c '
+  . "$0/lib/quarantine.sh"
+  quarantine_add "$1" TestSig
+' "$PWD" "$QF" | awk -F'\t' '$1=="QMOV"{print $3}')
+[ -n "$qid" ] || fail "43: quarantine_add не выдал id"
+[ ! -e "$QF" ] || fail "43: файл не перемещён в карантин"
+rmdir "$P43Q/src" || fail "43: не удалось убрать каталог-источник"
+MSUM=$(sha256sum "$QS/quarantine/manifest.db" | awk '{print $1}')
+SHAV_CONF="$P43Q/c.conf" SHAV_DB="$P43Q/db" SHAV_STATE="$QS" \
+  ./shav quarantine restore "$qid" --dry-run > "$P43Q/dry.out" 2>&1 \
+  || fail "43: restore --dry-run завершился ошибкой"
+grep -q 'предпросмотр' "$P43Q/dry.out" || fail "43: dry-run не показал предпросмотр"
+[ ! -d "$P43Q/src" ] || fail "43: dry-run создал каталог назначения (#143)"
+[ -f "$QS/quarantine/$qid" ] || fail "43: dry-run тронул файл карантина"
+[ "$(sha256sum "$QS/quarantine/manifest.db" | awk '{print $1}')" = "$MSUM" ] \
+  || fail "43: dry-run изменил манифест карантина"
+SHAV_CONF="$P43Q/c.conf" SHAV_DB="$P43Q/db" SHAV_STATE="$QS" \
+  ./shav quarantine restore "$qid" > "$P43Q/real.out" 2>&1 \
+  || fail "43: обычное восстановление не сработало"
+[ -f "$QF" ] || fail "43: файл не возвращён на место"
+echo "   #143: dry-run ничего не создаёт, обычное восстановление работает — ок"
 
 echo "ВСЕ ТЕСТЫ ПРОЙДЕНЫ"

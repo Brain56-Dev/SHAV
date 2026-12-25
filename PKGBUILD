@@ -1,6 +1,6 @@
 # Maintainer: Roman <brain56.dev@gmail.com>
 pkgname=shav
-pkgver=6.4.1
+pkgver=6.4.2
 pkgrel=1
 pkgdesc="Собственный антивирус: скан (Python/Rust), база (C++), sh-связка, TUI, демон shavd и GUI GTK4"
 arch=('x86_64' 'aarch64')
@@ -23,6 +23,9 @@ build() {
   rustc -O --edition 2021 --crate-name shav_scan -C strip=symbols \
         -o bin/shav-scan core-rs/src/main.rs
   install -m755 core-py/shav-core-py bin/shav-core-py
+  # #139: PyEngine v2 ставится рядом с ядром — serve с SHAV_PY_ENGINE=v2
+  # должен находить bin/pyengine.py
+  install -m644 core-py/pyengine.py bin/pyengine.py
 }
 
 check() {
@@ -39,6 +42,7 @@ package() {
   install -Dm755 shav-gui "$pkgdir/usr/bin/shav-gui"
   install -d "$pkgdir/usr/lib/shav/bin" "$pkgdir/usr/lib/shav/daemon"
   install -m755 bin/shav-db bin/shav-scan bin/shav-core-py "$pkgdir/usr/lib/shav/bin/"
+  install -m644 bin/pyengine.py "$pkgdir/usr/lib/shav/bin/pyengine.py"
   install -m755 daemon/shavd.py "$pkgdir/usr/lib/shav/daemon/shavd.py"
   cp -R lib plugins "$pkgdir/usr/lib/shav/"
   cp -R gui "$pkgdir/usr/lib/shav/gui"
