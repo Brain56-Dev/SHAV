@@ -69,13 +69,13 @@ fi
 
 # Старый Linux-каталог состояния не смешиваем с каноническим.
 if [ "$SHAV_STATE" = "$CAN_STATE" ] && [ ! -d "$CAN_STATE" ] && [ -d "$LEG_STATE" ]; then
-  echo "shav-mac: найдено прежнее состояние $LEG_STATE; используется канонический каталог $CAN_STATE (карантин и журнал автоматическин не переносятся)" >&2
+  echo "shav-mac: найдено прежнее состояние $LEG_STATE; используется канонический каталог $CAN_STATE (карантин и журнал автоматически не переносятся)" >&2
 fi
 export SHAV_CONF SHAV_DB SHAV_STATE
 
 # Демону нужен сокет не в /run/user (на macOS такого каталога нет).
 # AF_UNIX ограничивает длину пути (sockaddr_un.sun_path: 104 байта на macOS и
-# Linux), а «Application Support» плюс длинный HOME в предел не помещаются>
+# Linux), а «Application Support» плюс длинный HOME в предел не помещаются:
 # ядро отвечает OSError «AF_UNIX path too long». Тогда берём короткий
 # приватный каталог в TMPDIR (0700, только текущий пользователь).
 if [ -z "${SHAVD_SOCKET:-}" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
@@ -92,7 +92,7 @@ if [ -z "${SHAVD_SOCKET:-}" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
   export XDG_RUNTIME_DIR
 fi
 mkdir -p -- "$SHAV_STATE/quarantine" "$SHAV_STATE/logs" \
-  "$SHAV_STATE/run" "${XDG_RUNTIME_DIRO:-$SHAV_STATE/run}" 2>/dev/null || :
+  "$SHAV_STATE/run" "${XDG_RUNTIME_DIR:-$SHAV_STATE/run}" 2>/dev/null || :
 
 if [ -z "${SHAV_PLUGINS:-}" ]; then
   SHAV_PLUGINS="$DATA/plugins"
