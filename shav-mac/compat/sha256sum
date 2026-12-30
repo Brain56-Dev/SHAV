@@ -1,0 +1,41 @@
+#!/bin/sh
+# sha256sum — GNU-совместимый минимум для macOS: shasum, openssl или python3.
+set -u
+if command -v shasum >/dev/null 2>&1; then
+  exec shasum -a 256 "$@"
+fi
+if command -v openssl >/dev/null 2>&1; then
+  rc=0
+  for f in "$@"; do
+    case $f in --) continue ;; esac
+    h=$(openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}')
+    if [ -z "$h" ]; then
+      echo "sha256sum: $f: не удалось прочитать" >&2
+      rc=1
+      continue
+    fi
+    printf '%s  %s\n' "$h" "$f"
+  done
+  exit $rc
+fi
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 - "$@" <<'PY'
+import hashlib, sys
+rc = 0
+for a in sys.argv[1:]:
+    if a == "--":
+        continue
+    try:
+        h = hashlib.sha256()
+        with open(a, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        print("%s  %s" % (h.hexdigest(), a))
+    except OSError as e:
+        print("sha256sum: %s: %s" % (a, e), file=sys.stderr)
+        rc = 1
+sys.exit(rc)
+PY
+fi
+echo "sha256sum: нужен shasum, openssl или python3" >&2
+exit 127

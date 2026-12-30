@@ -1,0 +1,29 @@
+#!/bin/sh
+# timeout — минимальная POSIX-реализация для macOS, где нет coreutils timeout.
+# Использование: timeout СЕКУНДЫ КОМАНДА [АРГУМЕНТЫ...]
+set -u
+if [ $# -lt 2 ]; then
+  echo "timeout: нужно: <секунды> <команда> [аргументы]" >&2
+  exit 125
+fi
+dur=$1; shift
+case $dur in
+  ''|*[!0-9.]*) echo "timeout: неверный интервал: $dur" >&2; exit 125 ;;
+esac
+"$@" &
+pid=$!
+(
+  sleep "$dur" || exit 0
+  kill -TERM "$pid" 2>/dev/null || exit 0
+  sleep 1
+  kill -KILL "$pid" 2>/dev/null || :
+) &
+wpid=$!
+rc=0
+wait "$pid" || rc=$?
+kill "$wpid" 2>/dev/null || :
+wait "$wpid" 2>/dev/null || :
+if [ "$rc" -eq 143 ]; then
+  exit 124
+fi
+exit "$rc"

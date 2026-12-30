@@ -1,0 +1,112 @@
+#!/bin/sh
+# shav-mac/shav — тонкая POSIX-обвязка SHAV для macOS Monterey (этап M1).
+#
+# Находит общий каталог SHAV, задаёт macOS-пути в ~/Library/Application Support/shav
+# и передаёт управление общему сценарию shav. Файлы Linux-сборки не изменяются.
+# Явно заданные SHAV_CONF / SHAV_DB / SHAV_STATE / SHAVD_SOCKET / SHAV_ENGINE
+# сохраняют приоритет.
+set -eu
+
+SELF=$0
+while [ -L "$SELF" ]; do
+  link=$(readlink "$SELF")
+  case $link in
+    /*) SELF=$link ;;
+    *) SELF=$(dirname -- "$SELF")/$link ;;
+  esac
+done
+DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+
+APP=""
+for cand in ${SHAV_HOME:+"$SHAV_HOME"} "$DIR/../lib/shav" "$DIR/.."; do
+  [ -n "$cand" ] || continue
+  if [ -f "$cand/shav" ] && [ -d "$cand/lib" ]; then
+    APP=$(CDPATH= cd -- "$cand" && pwd)
+    break
+  fi
+done
+if [ -z "$APP" ]; then
+  echo "shav-mac: не найден каталог SHAV (shav + lib) рядом с $SELF" >&2
+  exit 2
+fi
+SHAV_HOME=$APP; export SHAV_HOME
+
+# --- канонические пути macOS -------------------------------------------------
+DATA=${SHAV_MAC_DATA:-"$HOME/Library/Application Support/shav"}
+CAN_CONF="$DATA/shav.conf"
+CAN_DB="$DATA/db"
+CAN_STATE="$DATA/state"
+LEG_CONF="$HOME/.config/shav/shav.conf"
+LEG_DB="$HOME/.local/share/shav/db"
+LEG_STATE="$HOME/.local/state/shav"
+
+_imported=""
+if [ -z "${SHAV_CONF:-}" ]; then
+  SHAV_CONF=$CAN_CONF
+  # Прежний конфиг копируется только если канонического ещё нет (без перезаписи).
+  if [ ! -e "$SHAV_CONF" ] && [ -f "$LEG_CONF" ]; then
+    mkdir -p -- "$(dirname -- "$SHAV_CONF")" 2>/dev/null || :
+    if cp -n -- "$LEG_CONF" "$SHAV_CONF" 2>/dev/null; then
+      _imported="$_imported $SHAV_CONF"
+    fi
+  fi
+fi
+if [ -z "${SHAV_DB:-}" ]; then
+  SHAV_DB=$CAN_DB
+  if [ ! -e "$SHAV_DB/signatures.db" ] && [ -f "$LEG_DB/signatures.db" ]; then
+    mkdir -p -- "$SHAV_DB" 2>/dev/null || :
+    if cp -n -- "$LEG_DB/signatures.db" "$SHAV_DB/signatures.db" 2>/dev/null; then
+      _imported="$_imported $SHAV_DB/signatures.db"
+    fi
+  fi
+fi
+if [ -z "${SHAV_STATE:-}" ]; then
+  SHAV_STATE=$CAN_STATE
+fi
+if [ -n "$_imported" ]; then
+  echo "shav-mac: прежние данные скопированы в $DATA (оригиналы не изменены):$_imported" >&2
+fi
+
+# Старый Linux-каталог состояния не смешиваем с каноническим.
+if [ "$SHAV_STATE" = "$CAN_STATE" ] && [ ! -d "$CAN_STATE" ] && [ -d "$LEG_STATE" ]; then
+  echo "shav-mac: найдено прежнее состояние $LEG_STATE; используется канонический каталог $CAN_STATE (карантин и журнал автоматически не переносятся)" >&2
+fi
+export SHAV_CONF SHAV_DB SHAV_STATE
+
+# Демону нужен сокет не в /run/user (на macOS такого каталога нет).
+if [ -z "${SHAVD_SOCKET:-}" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+  XDG_RUNTIME_DIR="$SHAV_STATE/run"
+  export XDG_RUNTIME_DIR
+fi
+mkdir -p -- "$SHAV_STATE/quarantine" "$SHAV_STATE/logs" \
+  "${XDG_RUNTIME_DIR:-$SHAV_STATE/run}" 2>/dev/null || :
+
+if [ -z "${SHAV_PLUGINS:-}" ]; then
+  SHAV_PLUGINS="$DATA/plugins"
+  export SHAV_PLUGINS
+fi
+
+# --- совместимость утилит: на macOS нет GNU sha256sum и timeout ---------------
+MAC_COMPAT=""
+for c in "$APP/compat" "$DIR/compat"; do
+  [ -d "$c" ] && { MAC_COMPAT=$c; break; }
+done
+if [ -n "$MAC_COMPAT" ]; then
+  _need=0
+  command -v sha256sum >/dev/null 2>&1 || _need=1
+  command -v timeout >/dev/null 2>&1 || _need=1
+  if [ "$_need" = 1 ]; then
+    PATH="$MAC_COMPAT:$PATH"; export PATH
+  fi
+fi
+
+# --- M2: явный запрос Rust без собранного ядра — отказ, без подмены на Python -
+case ${SHAV_ENGINE:-} in
+  rs)
+    if [ ! -x "$APP/bin/shav-scan" ]; then
+      echo "shav-mac: SHAV_ENGINE=rs, но ядро Rust не собрано ($APP/bin/shav-scan) — отказ без подмены на Python" >&2
+      exit 2
+    fi ;;
+esac
+
+exec "$APP/shav" "$@"
