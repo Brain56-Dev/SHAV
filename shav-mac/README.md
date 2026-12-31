@@ -132,9 +132,9 @@ HOME с пробелом, канонические пути и приорите�
   (`NSStatusItem` + `NSPopover`), `Notifications.swift`
   (`UNUserNotificationCenter`, действия «Карантин», «Доверять», «Открыть
   анатомию»), `QuarantineMeta.swift` (`URLResourceValues.quarantineProperties`,
-  `setxattr/removexattr`, sha256), `Format.swift` и 12 страниц в `Views/`:
-  Dashboard, Camera, Passport, Anatomy, Quarantine, Reaction, Engines, Plugins,
-  History, Settings, About, Trap.
+  `setxattr/removexattr`, sha256), `Format.swift` и 13 страниц в `Views/`:
+  Dashboard, Scan, Camera, Passport, Anatomy, Quarantine, Reaction, Engines,
+  Plugins, History, Settings, About, Trap.
 - Сборка: `xcodebuild -project shav-mac/app/SHAV.xcodeproj -scheme SHAV
   -configuration Debug -destination 'platform=macOS,arch=x86_64' build` — успешно.
 - Проверено на Monterey: приложение запускается, сайдбар из 12 страниц и дашборд
@@ -164,10 +164,32 @@ HOME с пробелом, канонические пути и приорите�
     62/62, выключение/включение, создание/удаление пользовательского плагина,
     диагностика, selftest py/cpp OK, rs «не собрано», запись engine_default
     (замена строки, .bak, запрет перевода строки).
-- Ограничение (честно): PythonKit в проект не подключён (пакета нет) —
-  `ShavBridge` сообщает это в интерфейсе и работает через Unix-сокет; ветка
-  `#if canImport(PythonKit)` подготовлена. Визуальная проверка всех страниц
-  после разблокировки экрана не выполнялась (экран заблокировался).
+- Канал данных по умолчанию — **PythonKit** (SPM-пакет pvieito/PythonKit 0.5.0,
+  закреплён точно: 0.5.1 не собирается Swift 5.6 / Xcode 13.4.1 из-за
+  `UnsafeMutablePointer.update`). `ShavBridge` загружает libpython
+  (`SHAV_PYTHON_LIBRARY` → Xcode/CLT Python3.framework → Python.framework),
+  выполняет встроенный помощник `shavkit_*` и поднимает общий Python-компонент
+  `daemon/shavd.py` (класс `Shavd`) в процессе приложения: ping, stats, events,
+  history, scan, action, задачи — без демона и сокета. Все вызовы PythonKit идут
+  из одного потока (GIL), цикл asyncio один, `run_until_complete`.
+  Резерв — Unix-сокет shavd: если PythonKit не инициализировался (нет каталога
+  SHAV, libpython, daemon/shavd.py), канал один раз переключается на сокет.
+  Проверено харнессом и приложением: ping 6.1 (pid процесса), stats/events/
+  history, скан EICAR 2 находки (engine py, ~4 с), task_submit/list/get,
+  trust/undo; отказ PythonKit → переключение на сокет и рабочий скан (0.1 с).
+- «Сканирование» (`ScanView`, 13-я страница): поле пути и выбор «Файл…»/
+  «Каталог…» (NSOpenPanel), движок py/rs (rs недоступен без сборки), профиль
+  deep/fast, переключатель эвристик (выкл → heur=none), предел размера файла
+  (max_mb); результат — статус, счётчики, движок, ревизия базы, находки
+  (серьёзность, имя, путь, тип/группа/правило) с кнопками «В карантин»,
+  «Показать в Finder», «Доверять» (для sha256-находок).
+  Проверено харнессом: deep 2 находки, fast 1, heur/max_mb передаются в serve.
+- Исправлено: `shavd-fg.sh` задавал `SHAV_DB=$DATA/db/signatures.db` (файл), а
+  `shavd.py` добавляет `/signatures.db` — serve-ядро демона получало
+  `…/signatures.db/signatures.db` и скан через сокет падал; теперь `SHAV_DB`
+  — каталог `$DATA/db`, как в обвязке `shav-mac/shav`.
+- Визуально проверены страницы на Monterey (снимки): дашборд с каналом
+  PythonKit, «Движки», «Плагины», «Сканирование».
 
 ## M5 — бандл и установка одной командой (сделано)
 

@@ -29,7 +29,8 @@ SHAV_HOME=$APP; export SHAV_HOME
 
 DATA=${SHAV_MAC_DATA:-"$HOME/Library/Application Support/shav"}
 SHAV_CONF=${SHAV_CONF:-"$DATA/shav.conf"}
-SHAV_DB=${SHAV_DB:-"$DATA/db/signatures.db"}
+# SHAV_DB — каталог базы (shavd.py добавляет /signatures.db), как в обвязке shav-mac/shav
+SHAV_DB=${SHAV_DB:-"$DATA/db"}
 SHAV_STATE=${SHAV_STATE:-"$DATA/state"}
 SHAV_PLUGINS=${SHAV_PLUGINS:-"$DATA/plugins"}
 export SHAV_CONF SHAV_DB SHAV_STATE SHAV_PLUGINS

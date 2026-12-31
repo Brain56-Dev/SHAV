@@ -65,7 +65,9 @@ struct DashboardView: View {
                     Text("Активных угроз не зарегистрировано")
                         .font(.title2.weight(.semibold)).foregroundColor(.green)
                 }
-                Text("Демон shavd \(store.daemonVersion) · pid \(store.daemonPid) · работает \(Fmt.uptime(s.uptime_s))")
+                Text(store.channel == .pythonKit
+                     ? "PythonKit · общий daemon/shavd.py в процессе · v\(store.daemonVersion) · pid \(store.daemonPid) · работает \(Fmt.uptime(s.uptime_s))"
+                     : "Демон shavd \(store.daemonVersion) · pid \(store.daemonPid) · работает \(Fmt.uptime(s.uptime_s))")
                     .font(.callout).foregroundColor(.secondary)
             } else {
                 Text("Данных нет").font(.title2.weight(.semibold)).foregroundColor(.secondary)

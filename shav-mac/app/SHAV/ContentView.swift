@@ -7,10 +7,12 @@ struct SidebarPage: Identifiable, Hashable {
     let icon: String
 }
 
-/// 12 страниц macOS-порта (паритет с 12 страницами GTK4 6.1.1, без изменения Linux).
+/// Страницы macOS-порта: 12 страниц паритета GTK4 6.1.1 + «Сканирование»
+/// (как в GTK 6.3), без изменения Linux.
 enum SidebarPages {
     static let all: [SidebarPage] = [
         SidebarPage(id: "dashboard", title: "Дашборд", icon: "gauge"),
+        SidebarPage(id: "scan", title: "Сканирование", icon: "magnifyingglass"),
         SidebarPage(id: "camera", title: "Камера", icon: "video"),
         SidebarPage(id: "passport", title: "Паспорт", icon: "doc.text.magnifyingglass"),
         SidebarPage(id: "anatomy", title: "Анатомия", icon: "waveform.path.ecg"),
@@ -58,6 +60,7 @@ struct ContentView: View {
     func page(for id: String) -> some View {
         switch id {
         case "dashboard": DashboardView()
+        case "scan": ScanView()
         case "camera": CameraView()
         case "passport": PassportView()
         case "anatomy": AnatomyView()

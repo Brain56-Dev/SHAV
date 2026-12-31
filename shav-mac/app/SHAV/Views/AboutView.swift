@@ -24,7 +24,9 @@ struct AboutView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     KVRow(key: "канал", value: store.channel.rawValue)
-                    KVRow(key: "PythonKit", value: ShavBridge.pythonKitAvailable ? "подключён" : "не подключён — сокет shavd")
+                    KVRow(key: "PythonKit", value: ShavBridge.pythonKitAvailable
+                          ? (store.channel == .pythonKit ? "подключён — канал по умолчанию" : "подключён (канал переключён на сокет)")
+                          : "не подключён — сокет shavd")
                     KVRow(key: "демон", value: store.daemonOnline ? "v\(store.daemonVersion) · pid \(store.daemonPid)" : "недоступен")
                     KVRow(key: "сокет", value: store.socketPath)
                 }

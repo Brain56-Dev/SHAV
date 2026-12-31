@@ -34,6 +34,8 @@
 		B2955962C7E6644CB8A99E13 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CE21B93FECB345A89960BD /* SettingsView.swift */; };
 		B2C650A88E316C45D3AC373A /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29DE6D9B3926641A38CDE5C /* AboutView.swift */; };
 		B29993329971A745BF8DBC6F /* TrapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E2E719400F39468695D845 /* TrapView.swift */; };
+		B3B2C3D4E5F60718293A4B01 /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B2C3D4E5F60718293A4B02 /* ScanView.swift */; };
+		B3A1C2D3E4F5061728394A01 /* PythonKit in Frameworks */ = {isa = PBXBuildFile; productRef = B3A1C2D3E4F5061728394A02 /* PythonKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,6 +87,7 @@
 		F2CE21B93FECB345A89960BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F29DE6D9B3926641A38CDE5C /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		F2E2E719400F39468695D845 /* TrapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrapView.swift; sourceTree = "<group>"; };
+		F3B2C3D4E5F60718293A4B02 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -92,6 +95,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B3A1C2D3E4F5061728394A01 /* PythonKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -182,6 +186,7 @@
 			isa = PBXGroup;
 			children = (
 				F2C47A1ADC31DE4C2E84A912 /* DashboardView.swift */,
+				F3B2C3D4E5F60718293A4B02 /* ScanView.swift */,
 				F23AD9C450B76241ADA95C0F /* CameraView.swift */,
 				F2B292D123193141A88FA5E5 /* PassportView.swift */,
 				F2A336BDA7257D41FC9F6ADD /* AnatomyView.swift */,
@@ -213,6 +218,9 @@
 			dependencies = (
 			);
 			name = SHAV;
+			packageProductDependencies = (
+				B3A1C2D3E4F5061728394A02 /* PythonKit */,
+			);
 			productName = SHAV;
 			productReference = 30C232E430E5882400142A1F /* SHAV.app */;
 			productType = "com.apple.product-type.application";
@@ -285,6 +293,9 @@
 				Base,
 			);
 			mainGroup = 30C232DB30E5882400142A1F;
+			packageReferences = (
+				B3A1C2D3E4F5061728394A03 /* XCRemoteSwiftPackageReference "PythonKit" */,
+			);
 			productRefGroup = 30C232E530E5882400142A1F /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -349,6 +360,7 @@
 				B2955962C7E6644CB8A99E13 /* SettingsView.swift in Sources */,
 				B2C650A88E316C45D3AC373A /* AboutView.swift in Sources */,
 				B29993329971A745BF8DBC6F /* TrapView.swift in Sources */,
+				B3B2C3D4E5F60718293A4B01 /* ScanView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -656,6 +668,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B3A1C2D3E4F5061728394A03 /* XCRemoteSwiftPackageReference "PythonKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pvieito/PythonKit";
+			requirement = {
+				kind = exactVersion;
+				version = 0.5.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B3A1C2D3E4F5061728394A02 /* PythonKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3A1C2D3E4F5061728394A03 /* XCRemoteSwiftPackageReference "PythonKit" */;
+			productName = PythonKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 30C232DC30E5882400142A1F /* Project object */;
 }

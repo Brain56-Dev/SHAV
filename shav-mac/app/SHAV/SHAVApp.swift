@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return true
     }
+
+    /// Остановить встроенный Python-канал (serve-процесс ядра) при выходе.
+    func applicationWillTerminate(_ notification: Notification) {
+        ShavBridge.shared.terminatePython()
+    }
 }
 
 /// Точка входа: главное окно (12 страниц) и окно настроек (⌘,).

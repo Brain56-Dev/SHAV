@@ -24,8 +24,10 @@ struct SettingsView: View {
                     Button("Проверить связь") { Task { await store.refresh() } }
                 }
                 Text(store.daemonOnline
-                     ? "Демон отвечает · v\(store.daemonVersion) · pid \(store.daemonPid)"
-                     : "Демон недоступен: \(store.errorText)")
+                     ? (store.channel == .pythonKit
+                        ? "PythonKit отвечает · v\(store.daemonVersion) · pid \(store.daemonPid)"
+                        : "Демон отвечает · v\(store.daemonVersion) · pid \(store.daemonPid)")
+                     : "Бэкенд недоступен: \(store.errorText)")
                     .font(.caption)
                     .foregroundColor(store.daemonOnline ? .green : .orange)
                 if !applied.isEmpty {
@@ -33,7 +35,7 @@ struct SettingsView: View {
                 }
             }
             Section(header: Text("Уведомления")) {
-                Text("PythonKit: \(ShavBridge.pythonKitAvailable ? "подключён" : "не подключён")")
+                Text("PythonKit: \(ShavBridge.pythonKitAvailable ? "подключён (канал по умолчанию)" : "не подключён") · канал: \(store.channel.rawValue)")
                     .font(.caption).foregroundColor(.secondary)
                 Button("Запросить разрешение на уведомления") {
                     Notifications.shared.requestAuthorization { granted in

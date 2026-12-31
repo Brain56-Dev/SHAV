@@ -184,6 +184,8 @@ final class ShavStore: ObservableObject {
                 self.tasks = tks
                 self.errorText = ""
                 self.refreshing = false
+                self.channel = self.bridge.channel
+                self.channelNote = self.bridge.channelNote
             }
         } catch {
             await onMain {
@@ -193,13 +195,19 @@ final class ShavStore: ObservableObject {
                 self.tasks = []
                 self.errorText = Self.describe(error)
                 self.refreshing = false
+                self.channel = self.bridge.channel
+                self.channelNote = self.bridge.channelNote
             }
         }
     }
 
     // MARK: Скан
 
-    func runScan(path: String) async {
+    /// Скан через выбранный канал. Параметры (все необязательные): движок
+    /// py/rs, профиль deep/fast, эвристики (`heur`, например "none"),
+    /// предел размера файла в МБ (`max_mb`).
+    func runScan(path: String, engine: String? = nil, profile: String? = nil,
+                 heuristics: String? = nil, maxMB: Int? = nil) async {
         let p = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty else {
             await onMain { self.scanError = "укажите путь для сканирования" }
@@ -210,8 +218,13 @@ final class ShavStore: ObservableObject {
             self.scanError = ""
             self.lastScanPath = p
         }
+        var opts: [String: Any] = [:]
+        if let e = engine, !e.isEmpty { opts["engine"] = e }
+        if let pr = profile, !pr.isEmpty { opts["profile"] = pr }
+        if let h = heuristics, !h.isEmpty { opts["heur"] = h }
+        if let m = maxMB, m > 0 { opts["max_mb"] = m }
         do {
-            let resp = try await bridge.scan(path: p)
+            let resp = try await bridge.scan(path: p, opts: opts)
             await onMain {
                 self.scanResponse = resp
                 self.scanRunning = false

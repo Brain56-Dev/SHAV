@@ -61,7 +61,9 @@ struct EnginesView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Канал данных").font(.headline)
             KVRow(key: "канал", value: store.channel.rawValue)
-            KVRow(key: "PythonKit", value: ShavBridge.pythonKitAvailable ? "подключён" : "не подключён — используется сокет")
+            KVRow(key: "PythonKit", value: ShavBridge.pythonKitAvailable
+                  ? (store.channel == .pythonKit ? "подключён · канал по умолчанию" : "подключён · канал переключён на сокет")
+                  : "не подключён — используется сокет")
             Text(store.channelNote).font(.caption).foregroundColor(.secondary)
             KVRow(key: "демон", value: store.daemonOnline ? "работает · v\(store.daemonVersion) · proto \(store.daemonProto)" : "недоступен")
             KVRow(key: "сокет", value: store.socketPath)
