@@ -144,7 +144,26 @@ HOME с пробелом, канонические пути и приорите�
   history.
 - Найдено и исправлено: App Sandbox из шаблона Xcode давал `Operation not
   permitted` на сокет демона — в `SHAV.entitlements` отключён
-  (`com.apple.security.app-sandbox=false`).
+  (`com.apple.security.app-sandbox=false`). Установленный `~/Applications/SHAV.app`
+  (Release, ad-hoc, entitlements пусты — песочницы нет) подключается к демону
+  launchd `dev.shav.shavd` по сокету `<data>/state/run/shav.sock`; дашборд
+  показывает статус и pid.
+- Каталоги плагинов и движков и управление ими:
+  - «Плагины»: каталог (62 системных/пользовательских) читается напрямую из
+    каталогов — шапки `# shav-plugin:` без запуска медленной sh-обвязки;
+    поиск, фильтры по состоянию и источнику, переключатель вкл/выкл (файл
+    `$SHAV_STATE/plugins/disabled`, как `shav plugin on|off`), карточка
+    выбранного плагина с путём и показом в Finder, создание заготовки
+    (`shav plugin new`), диагностика (аналог `shav plugin doctor`).
+  - «Движки»: каталог py/rs/cpp с версиями ядер (опрос `bin/* version`),
+    выбор движка по умолчанию (ключ `engine_default` в shav.conf, копия .bak),
+    самопроверка ядер (`shav-core-py selftest --db`, `shav-db selftest --db`),
+    карточка файлов ядер и открытие каталога.
+  - `shavctl install` создаёт пользовательский каталог плагинов `<data>/plugins`.
+  - Проверено харнессом (23 проверки) и снимками страниц на Monterey: каталог
+    62/62, выключение/включение, создание/удаление пользовательского плагина,
+    диагностика, selftest py/cpp OK, rs «не собрано», запись engine_default
+    (замена строки, .bak, запрет перевода строки).
 - Ограничение (честно): PythonKit в проект не подключён (пакета нет) —
   `ShavBridge` сообщает это в интерфейсе и работает через Unix-сокет; ветка
   `#if canImport(PythonKit)` подготовлена. Визуальная проверка всех страниц

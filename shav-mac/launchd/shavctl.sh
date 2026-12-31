@@ -149,7 +149,7 @@ case $CMD in
   print-plist)
     write_plist - ;;
   install)
-    mkdir -p -- "$LA_DIR" "$DATA/state/logs"
+    mkdir -p -- "$LA_DIR" "$DATA/state/logs" "$DATA/plugins"
     # ручной демон не должен делить сокет с launchd-агентом
     if ! loaded && [ -S "$(sock_path)" ]; then
       echo "shavctl: найден ручной shavd на $(sock_path) — останавливаю"

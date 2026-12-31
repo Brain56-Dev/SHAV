@@ -257,3 +257,51 @@ struct ActionResponse: Decodable {
     let trust: String?
     let error: String?
 }
+
+// MARK: - Каталог плагинов и движков
+
+/// Запись каталога плагинов (те же поля, что `shav plugin list --json`, API 2,
+/// плюс путь к файлу — каталог читается напрямую из каталогов плагинов).
+struct PluginInfo: Decodable, Identifiable {
+    let id: String
+    let name: String?
+    let version: String?
+    let api: Int?
+    let enabled: Bool?
+    let source: String?
+    let tags: String?
+    let description: String?
+    let path: String?
+}
+
+struct PluginCatalogResponse: Decodable {
+    let tool: String?
+    let version: String?
+    let api: Int?
+    let plugins: [PluginInfo]?
+    let total: Int?
+    let enabled: Int?
+}
+
+/// Запись каталога движков (py / rs / cpp).
+struct EngineEntry: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let detail: String
+    let available: Bool
+}
+
+/// Строка диагностики плагинов (аналог `shav plugin doctor`).
+struct DoctorLine: Identifiable {
+    let id = UUID()
+    let level: String   // "ok" | "warn" | "error"
+    let text: String
+}
+
+/// Результат самопроверки одного движка (`shav <ядро> selftest`).
+struct EngineCheckLine: Identifiable {
+    let id = UUID()
+    let title: String
+    let ok: Bool
+    let detail: String
+}
