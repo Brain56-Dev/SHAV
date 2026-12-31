@@ -122,6 +122,9 @@ final class ShavStore: ObservableObject {
     @Published var scanResponse: ScanResponse?
     @Published var scanError = ""
     @Published var lastScanPath = ""
+    /// Путь, который надо подставить на странице «Сканирование» при переходе
+    /// с «Дашборда» (избранный каталог). Потребляется в ScanView.onAppear.
+    @Published var pendingScanPath: String?
 
     // Паспорт файла
     @Published var passport: FileHistory?
@@ -216,6 +219,7 @@ final class ShavStore: ObservableObject {
         await onMain {
             self.scanRunning = true
             self.scanError = ""
+            self.scanResponse = nil
             self.lastScanPath = p
         }
         var opts: [String: Any] = [:]
@@ -229,6 +233,7 @@ final class ShavStore: ObservableObject {
                 self.scanResponse = resp
                 self.scanRunning = false
             }
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "shav.lastScanAt")
             await refresh()
             if let rep = resp.report, rep.threatsCount > 0 {
                 Notifications.shared.notifyFindings(path: p, report: rep)

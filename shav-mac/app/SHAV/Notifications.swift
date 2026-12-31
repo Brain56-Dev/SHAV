@@ -120,4 +120,8 @@ extension Notification.Name {
     static let shavOpenAnatomy = Notification.Name("shav.openAnatomy")
     /// Показать страницу «Карантин».
     static let shavOpenQuarantine = Notification.Name("shav.openQuarantine")
+    /// Показать страницу «Сканирование».
+    static let shavOpenScan = Notification.Name("shav.openScan")
+    /// Показать страницу «Движки».
+    static let shavOpenEngines = Notification.Name("shav.openEngines")
 }

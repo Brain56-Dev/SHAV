@@ -54,6 +54,12 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .shavOpenQuarantine)) { _ in
             selection = "quarantine"
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shavOpenScan)) { _ in
+            selection = "scan"
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shavOpenEngines)) { _ in
+            selection = "engines"
+        }
     }
 
     @ViewBuilder
