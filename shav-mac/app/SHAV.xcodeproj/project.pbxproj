@@ -1,0 +1,661 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 55;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		30C232E830E5882400142A1F /* SHAVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C232E730E5882400142A1F /* SHAVApp.swift */; };
+		30C232EA30E5882400142A1F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C232E930E5882400142A1F /* ContentView.swift */; };
+		30C232EC30E5882700142A1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 30C232EB30E5882700142A1F /* Assets.xcassets */; };
+		30C232EF30E5882700142A1F /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 30C232EE30E5882700142A1F /* Preview Assets.xcassets */; };
+		30C232FA30E5882700142A1F /* SHAVTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C232F930E5882700142A1F /* SHAVTests.swift */; };
+		30C2330430E5882700142A1F /* SHAVUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C2330330E5882700142A1F /* SHAVUITests.swift */; };
+		30C2330630E5882700142A1F /* SHAVUITestsLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C2330530E5882700142A1F /* SHAVUITestsLaunchTests.swift */; };
+		B158E2BF2FDA844CF78D4E17 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F103335182085E4431AB1613 /* Models.swift */; };
+		B1A7B27ADA1E3C4793A527E8 /* SocketClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C9C813EDB5134A55924CF0 /* SocketClient.swift */; };
+		B1784379E6728B437B8E1876 /* ShavBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1699CD70A01354CA49294F7 /* ShavBridge.swift */; };
+		B1FBEF9C5F128948D0986505 /* ShavStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F169A5654B05F3440AB2D922 /* ShavStore.swift */; };
+		B10F8E492E46E248DBB82460 /* QuarantineMeta.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1105CD0E5FEAA4953A96B81 /* QuarantineMeta.swift */; };
+		B1EF89CC3FC07A44859B0CA4 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B65BF89481D74FBC80842A /* Notifications.swift */; };
+		B1F4A53CB54C7845B4929E49 /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18A88D87C0D244BBC802079 /* MenuBarController.swift */; };
+		B1C14F0AE7BCD3478AB273E8 /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15CB230C7FEC84F97832467 /* Format.swift */; };
+		B2A231C142DE834A60901BB3 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C47A1ADC31DE4C2E84A912 /* DashboardView.swift */; };
+		B24DE5FB400402477EBE9F1A /* CameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23AD9C450B76241ADA95C0F /* CameraView.swift */; };
+		B229B0DBB9B42A449FB37C28 /* PassportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2B292D123193141A88FA5E5 /* PassportView.swift */; };
+		B267C743B5DA8B41E4B5FCAF /* AnatomyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A336BDA7257D41FC9F6ADD /* AnatomyView.swift */; };
+		B2E7F2892D6CB94B39893DBA /* QuarantineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25C7059D1536847E1902575 /* QuarantineView.swift */; };
+		B24BF35E28DA4643A7B068D0 /* ReactionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F259DE310469F54DEC8BFE5A /* ReactionView.swift */; };
+		B2E9C8C2CA091E4563B33227 /* EnginesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A5F2143AB264448F9B73F5 /* EnginesView.swift */; };
+		B271FB49F1A865432F81A725 /* PluginsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2FB418D43FCC94CF0BC3EAE /* PluginsView.swift */; };
+		B26B531EDAF48841A9BB6F49 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2B90DEA2B00E44DFCAB586B /* HistoryView.swift */; };
+		B2955962C7E6644CB8A99E13 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CE21B93FECB345A89960BD /* SettingsView.swift */; };
+		B2C650A88E316C45D3AC373A /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29DE6D9B3926641A38CDE5C /* AboutView.swift */; };
+		B29993329971A745BF8DBC6F /* TrapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E2E719400F39468695D845 /* TrapView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		30C232F630E5882700142A1F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 30C232DC30E5882400142A1F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 30C232E330E5882400142A1F;
+			remoteInfo = SHAV;
+		};
+		30C2330030E5882700142A1F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 30C232DC30E5882400142A1F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 30C232E330E5882400142A1F;
+			remoteInfo = SHAV;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		30C232E430E5882400142A1F /* SHAV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SHAV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		30C232E730E5882400142A1F /* SHAVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHAVApp.swift; sourceTree = "<group>"; };
+		30C232E930E5882400142A1F /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		30C232EB30E5882700142A1F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		30C232EE30E5882700142A1F /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
+		30C232F030E5882700142A1F /* SHAV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SHAV.entitlements; sourceTree = "<group>"; };
+		30C232F530E5882700142A1F /* SHAVTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SHAVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		30C232F930E5882700142A1F /* SHAVTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHAVTests.swift; sourceTree = "<group>"; };
+		30C232FF30E5882700142A1F /* SHAVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SHAVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		30C2330330E5882700142A1F /* SHAVUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHAVUITests.swift; sourceTree = "<group>"; };
+		30C2330530E5882700142A1F /* SHAVUITestsLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHAVUITestsLaunchTests.swift; sourceTree = "<group>"; };
+		F103335182085E4431AB1613 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		F1C9C813EDB5134A55924CF0 /* SocketClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketClient.swift; sourceTree = "<group>"; };
+		F1699CD70A01354CA49294F7 /* ShavBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShavBridge.swift; sourceTree = "<group>"; };
+		F169A5654B05F3440AB2D922 /* ShavStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShavStore.swift; sourceTree = "<group>"; };
+		F1105CD0E5FEAA4953A96B81 /* QuarantineMeta.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuarantineMeta.swift; sourceTree = "<group>"; };
+		F1B65BF89481D74FBC80842A /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
+		F18A88D87C0D244BBC802079 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
+		F15CB230C7FEC84F97832467 /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Format.swift; sourceTree = "<group>"; };
+		F2C47A1ADC31DE4C2E84A912 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		F23AD9C450B76241ADA95C0F /* CameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraView.swift; sourceTree = "<group>"; };
+		F2B292D123193141A88FA5E5 /* PassportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportView.swift; sourceTree = "<group>"; };
+		F2A336BDA7257D41FC9F6ADD /* AnatomyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnatomyView.swift; sourceTree = "<group>"; };
+		F25C7059D1536847E1902575 /* QuarantineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuarantineView.swift; sourceTree = "<group>"; };
+		F259DE310469F54DEC8BFE5A /* ReactionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReactionView.swift; sourceTree = "<group>"; };
+		F2A5F2143AB264448F9B73F5 /* EnginesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnginesView.swift; sourceTree = "<group>"; };
+		F2FB418D43FCC94CF0BC3EAE /* PluginsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginsView.swift; sourceTree = "<group>"; };
+		F2B90DEA2B00E44DFCAB586B /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		F2CE21B93FECB345A89960BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F29DE6D9B3926641A38CDE5C /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		F2E2E719400F39468695D845 /* TrapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrapView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		30C232E130E5882400142A1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232F230E5882700142A1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232FC30E5882700142A1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		30C232DB30E5882400142A1F = {
+			isa = PBXGroup;
+			children = (
+				30C232E630E5882400142A1F /* SHAV */,
+				30C232F830E5882700142A1F /* SHAVTests */,
+				30C2330230E5882700142A1F /* SHAVUITests */,
+				30C232E530E5882400142A1F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		30C232E530E5882400142A1F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				30C232E430E5882400142A1F /* SHAV.app */,
+				30C232F530E5882700142A1F /* SHAVTests.xctest */,
+				30C232FF30E5882700142A1F /* SHAVUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		30C232E630E5882400142A1F /* SHAV */ = {
+			isa = PBXGroup;
+			children = (
+				F103335182085E4431AB1613 /* Models.swift */,
+				F1C9C813EDB5134A55924CF0 /* SocketClient.swift */,
+				F1699CD70A01354CA49294F7 /* ShavBridge.swift */,
+				F169A5654B05F3440AB2D922 /* ShavStore.swift */,
+				F1105CD0E5FEAA4953A96B81 /* QuarantineMeta.swift */,
+				F1B65BF89481D74FBC80842A /* Notifications.swift */,
+				F18A88D87C0D244BBC802079 /* MenuBarController.swift */,
+				F15CB230C7FEC84F97832467 /* Format.swift */,
+				G1BCFC372EDFF24048962C6F /* Views */,
+				30C232E730E5882400142A1F /* SHAVApp.swift */,
+				30C232E930E5882400142A1F /* ContentView.swift */,
+				30C232EB30E5882700142A1F /* Assets.xcassets */,
+				30C232F030E5882700142A1F /* SHAV.entitlements */,
+				30C232ED30E5882700142A1F /* Preview Content */,
+			);
+			path = SHAV;
+			sourceTree = "<group>";
+		};
+		30C232ED30E5882700142A1F /* Preview Content */ = {
+			isa = PBXGroup;
+			children = (
+				30C232EE30E5882700142A1F /* Preview Assets.xcassets */,
+			);
+			path = "Preview Content";
+			sourceTree = "<group>";
+		};
+		30C232F830E5882700142A1F /* SHAVTests */ = {
+			isa = PBXGroup;
+			children = (
+				30C232F930E5882700142A1F /* SHAVTests.swift */,
+			);
+			path = SHAVTests;
+			sourceTree = "<group>";
+		};
+		30C2330230E5882700142A1F /* SHAVUITests */ = {
+			isa = PBXGroup;
+			children = (
+				30C2330330E5882700142A1F /* SHAVUITests.swift */,
+				30C2330530E5882700142A1F /* SHAVUITestsLaunchTests.swift */,
+			);
+			path = SHAVUITests;
+			sourceTree = "<group>";
+		};
+		G1BCFC372EDFF24048962C6F /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F2C47A1ADC31DE4C2E84A912 /* DashboardView.swift */,
+				F23AD9C450B76241ADA95C0F /* CameraView.swift */,
+				F2B292D123193141A88FA5E5 /* PassportView.swift */,
+				F2A336BDA7257D41FC9F6ADD /* AnatomyView.swift */,
+				F25C7059D1536847E1902575 /* QuarantineView.swift */,
+				F259DE310469F54DEC8BFE5A /* ReactionView.swift */,
+				F2A5F2143AB264448F9B73F5 /* EnginesView.swift */,
+				F2FB418D43FCC94CF0BC3EAE /* PluginsView.swift */,
+				F2B90DEA2B00E44DFCAB586B /* HistoryView.swift */,
+				F2CE21B93FECB345A89960BD /* SettingsView.swift */,
+				F29DE6D9B3926641A38CDE5C /* AboutView.swift */,
+				F2E2E719400F39468695D845 /* TrapView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		30C232E330E5882400142A1F /* SHAV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 30C2330930E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAV" */;
+			buildPhases = (
+				30C232E030E5882400142A1F /* Sources */,
+				30C232E130E5882400142A1F /* Frameworks */,
+				30C232E230E5882400142A1F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SHAV;
+			productName = SHAV;
+			productReference = 30C232E430E5882400142A1F /* SHAV.app */;
+			productType = "com.apple.product-type.application";
+		};
+		30C232F430E5882700142A1F /* SHAVTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 30C2330C30E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAVTests" */;
+			buildPhases = (
+				30C232F130E5882700142A1F /* Sources */,
+				30C232F230E5882700142A1F /* Frameworks */,
+				30C232F330E5882700142A1F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				30C232F730E5882700142A1F /* PBXTargetDependency */,
+			);
+			name = SHAVTests;
+			productName = SHAVTests;
+			productReference = 30C232F530E5882700142A1F /* SHAVTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		30C232FE30E5882700142A1F /* SHAVUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 30C2330F30E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAVUITests" */;
+			buildPhases = (
+				30C232FB30E5882700142A1F /* Sources */,
+				30C232FC30E5882700142A1F /* Frameworks */,
+				30C232FD30E5882700142A1F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				30C2330130E5882700142A1F /* PBXTargetDependency */,
+			);
+			name = SHAVUITests;
+			productName = SHAVUITests;
+			productReference = 30C232FF30E5882700142A1F /* SHAVUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		30C232DC30E5882400142A1F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1340;
+				LastUpgradeCheck = 1340;
+				TargetAttributes = {
+					30C232E330E5882400142A1F = {
+						CreatedOnToolsVersion = 13.4.1;
+					};
+					30C232F430E5882700142A1F = {
+						CreatedOnToolsVersion = 13.4.1;
+						TestTargetID = 30C232E330E5882400142A1F;
+					};
+					30C232FE30E5882700142A1F = {
+						CreatedOnToolsVersion = 13.4.1;
+						TestTargetID = 30C232E330E5882400142A1F;
+					};
+				};
+			};
+			buildConfigurationList = 30C232DF30E5882400142A1F /* Build configuration list for PBXProject "SHAV" */;
+			compatibilityVersion = "Xcode 13.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 30C232DB30E5882400142A1F;
+			productRefGroup = 30C232E530E5882400142A1F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				30C232E330E5882400142A1F /* SHAV */,
+				30C232F430E5882700142A1F /* SHAVTests */,
+				30C232FE30E5882700142A1F /* SHAVUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		30C232E230E5882400142A1F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30C232EF30E5882700142A1F /* Preview Assets.xcassets in Resources */,
+				30C232EC30E5882700142A1F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232F330E5882700142A1F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232FD30E5882700142A1F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		30C232E030E5882400142A1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30C232EA30E5882400142A1F /* ContentView.swift in Sources */,
+				30C232E830E5882400142A1F /* SHAVApp.swift in Sources */,
+				B158E2BF2FDA844CF78D4E17 /* Models.swift in Sources */,
+				B1A7B27ADA1E3C4793A527E8 /* SocketClient.swift in Sources */,
+				B1784379E6728B437B8E1876 /* ShavBridge.swift in Sources */,
+				B1FBEF9C5F128948D0986505 /* ShavStore.swift in Sources */,
+				B10F8E492E46E248DBB82460 /* QuarantineMeta.swift in Sources */,
+				B1EF89CC3FC07A44859B0CA4 /* Notifications.swift in Sources */,
+				B1F4A53CB54C7845B4929E49 /* MenuBarController.swift in Sources */,
+				B1C14F0AE7BCD3478AB273E8 /* Format.swift in Sources */,
+				B2A231C142DE834A60901BB3 /* DashboardView.swift in Sources */,
+				B24DE5FB400402477EBE9F1A /* CameraView.swift in Sources */,
+				B229B0DBB9B42A449FB37C28 /* PassportView.swift in Sources */,
+				B267C743B5DA8B41E4B5FCAF /* AnatomyView.swift in Sources */,
+				B2E7F2892D6CB94B39893DBA /* QuarantineView.swift in Sources */,
+				B24BF35E28DA4643A7B068D0 /* ReactionView.swift in Sources */,
+				B2E9C8C2CA091E4563B33227 /* EnginesView.swift in Sources */,
+				B271FB49F1A865432F81A725 /* PluginsView.swift in Sources */,
+				B26B531EDAF48841A9BB6F49 /* HistoryView.swift in Sources */,
+				B2955962C7E6644CB8A99E13 /* SettingsView.swift in Sources */,
+				B2C650A88E316C45D3AC373A /* AboutView.swift in Sources */,
+				B29993329971A745BF8DBC6F /* TrapView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232F130E5882700142A1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30C232FA30E5882700142A1F /* SHAVTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		30C232FB30E5882700142A1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30C2330630E5882700142A1F /* SHAVUITestsLaunchTests.swift in Sources */,
+				30C2330430E5882700142A1F /* SHAVUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		30C232F730E5882700142A1F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 30C232E330E5882400142A1F /* SHAV */;
+			targetProxy = 30C232F630E5882700142A1F /* PBXContainerItemProxy */;
+		};
+		30C2330130E5882700142A1F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 30C232E330E5882400142A1F /* SHAV */;
+			targetProxy = 30C2330030E5882700142A1F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		30C2330730E5882700142A1F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.3;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		30C2330830E5882700142A1F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.3;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		30C2330A30E5882700142A1F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = SHAV/SHAV.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "\"SHAV/Preview Content\"";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAV;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		30C2330B30E5882700142A1F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = SHAV/SHAV.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "\"SHAV/Preview Content\"";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAV;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		30C2330D30E5882700142A1F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.3;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAVTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SHAV.app/Contents/MacOS/SHAV";
+			};
+			name = Debug;
+		};
+		30C2330E30E5882700142A1F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.3;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAVTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SHAV.app/Contents/MacOS/SHAV";
+			};
+			name = Release;
+		};
+		30C2331030E5882700142A1F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAVUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = SHAV;
+			};
+			name = Debug;
+		};
+		30C2331130E5882700142A1F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = SHAV.SHAVUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = SHAV;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		30C232DF30E5882400142A1F /* Build configuration list for PBXProject "SHAV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				30C2330730E5882700142A1F /* Debug */,
+				30C2330830E5882700142A1F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		30C2330930E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				30C2330A30E5882700142A1F /* Debug */,
+				30C2330B30E5882700142A1F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		30C2330C30E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAVTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				30C2330D30E5882700142A1F /* Debug */,
+				30C2330E30E5882700142A1F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		30C2330F30E5882700142A1F /* Build configuration list for PBXNativeTarget "SHAVUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				30C2331030E5882700142A1F /* Debug */,
+				30C2331130E5882700142A1F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 30C232DC30E5882400142A1F /* Project object */;
+}

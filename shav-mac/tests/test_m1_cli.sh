@@ -163,7 +163,14 @@ if [ "$rc" = 0 ]; then cat "$T/scan.res"; fi
 
 HOME="$H3" "$SH" daemon start > "$T/dstart.out" 2>&1
 rc=$?
-[ "$rc" = 0 ]; check $? "shavd запускается обвязкой (сокет в Application Support)"
+[ "$rc" = 0 ]; check $? "shavd запускается обвязкой"
+# AF_UNIX-путь ≤ 104 байт: при длинном HOME сокет уходит в TMPDIR/shav-<uid>
+_sockpath=$(HOME="$H3" "$SH" daemon status 2>/dev/null | sed -n 's/^сокет: //p')
+if [ -n "$_sockpath" ] && [ -S "$_sockpath" ] && [ "${#_sockpath}" -le 104 ]; then
+  ok "сокет демона существует (длина ${#_sockpath} ≤ 104)"
+else
+  bad "сокет демона не найден или путь > 104: ${_sockpath:-пусто}"
+fi
 i=0
 while [ "$i" -lt 50 ]; do
   if HOME="$H3" "$SH" daemon rpc '{"cmd":"ping"}' >/dev/null 2>&1; then break; fi
@@ -251,4 +258,8 @@ check $? "compat/timeout прерывает команду и возвращае
 
 echo "итог: ok=$PASS fail=$FAIL"
 [ "$FAIL" = 0 ] || exit 1
-echo "shav-mac M1/M2: ЛОКАЛЬНЫЕ ПРОВЕРКИ ПРОЙДЕНЫ (приёмка на macOS Monterey не выполнялась)"
+if [ "$(uname -s)" = Darwin ]; then
+  echo "shav-mac M1/M2: ПРОВЕРКИ ПРОЙДЕНЫ на macOS $(sw_vers -productVersion) ($(uname -m))"
+else
+  echo "shav-mac M1/M2: ЛОКАЛЬНЫЕ ПРОВЕРКИ ПРОЙДЕНЫ (приёмка на macOS Monterey не выполнялась)"
+fi

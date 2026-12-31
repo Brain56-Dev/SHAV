@@ -87,15 +87,86 @@ shav-mac/tests/test_m1_cli.sh
 `shav history`, отказ `SHAV_ENGINE=rs` без Rust-ядра, `compat/sha256sum` и
 `compat/timeout`.
 
-**Границы проверки.** В текущем окружении (Windows + WSL Debian) нет macOS:
-пути и обвязка проверены на UNIX-совместимой среде, собственные ядра собраны
-и проверены на Linux-архитектуре. Приёмка M1/M2 на macOS Monterey (чистая
-установка, `shav scan ~`, замер < 5 с, `history`, x86_64/arm64) остаётся
-невыполненной до запуска на хосте Monterey и не считается подтверждённой.
+**Проверено на macOS Monterey 12.7.6 / Xcode 13.4.1, x86_64 (2026-12-31).**
+`shav-mac/tests/test_m1_cli.sh` — 43 проверки, 0 провалов: установка в чистый
+HOME с пробелом, канонические пути и приоритет прежних, `shav db update` из
+локального тестового источника, скан EICAR (2 файла) < 5 с, `shavd` через
+обвязку, `shav history` с записанным вердиктом, `compat/sha256sum` и
+`compat/timeout`. Собран C++-ядро `shav-db` через `clang++`.
+
+Найдено и исправлено на Monterey: путь сокета в
+`~/Library/Application Support/shav/state/run/shavd.sock` может превысить
+предел `sockaddr_un.sun_path` (104 байта) при длинном HOME — ядро отвечало
+`OSError: AF_UNIX path too long`. Теперь обвязка при длине пути > 100 байт
+берёт короткий приватный каталог `${TMPDIR:-/tmp}/shav-<uid>` (0700) и
+передаёт `SHAVD_SOCKET`.
+
+**Остаётся непроверенным:** Rust-ядро (`rustc` в этом окружении нет — `src/` не
+собран, `SHAV_ENGINE=rs` проверен только на явный отказ без подмены); arm64
+(хост x86_64); `shav scan ~` на реальном профиле (в тесте контролируемый
+профиль из 2 файлов).
+
+## M3 — launchd-агент shavd (сделано)
+
+- `shav-mac/launchd/shavctl.sh` — LaunchAgent `dev.shav.shavd`:
+  `install | uninstall | start | stop | restart | status | logs | print-plist`
+  (plist через plistlib, `KeepAlive.SuccessfulExit=false`, журнал
+  `state/logs/shavd.log`, `--data/--label/--launch-agents` для проверок).
+- `shav-mac/launchd/shavd-fg.sh` — запуск `shavd` в переднем плане для launchd:
+  повторяет пути обвязки (сокет в TMPDIR при длине пути > 100 байт), без
+  автовыхода по простою (`--idle 31536000`; `SHAVD_IDLE` переопределяет).
+- `shav-mac/install.sh` копирует `launchd/` в `$APP/launchd` и ставит `$PREFIX/bin/shavctl`.
+- `shav-mac/tests/test_m3_launchd.sh` — 18 проверок, 0 провалов на Monterey 12.7.6
+  (изолированные HOME/данные/LaunchAgents, метка `dev.shav.shavd.test`):
+  install → status/ping → rpc stats → stop → start → restart → uninstall,
+  длинный путь данных (сокет в TMPDIR), отсутствие утечек процесса.
+- XPC-интерфейс `ShavHelperProtocol` и наблюдение FSEvents в этом этапе не
+  реализованы — остаются в #183.
+
+## M3.5/M4 — приложение SwiftUI (исходники и сборка)
+
+- `shav-mac/app/SHAV.xcodeproj` (macOS 12.3, Swift 5, Xcode 13.4.1):
+  `SHAVApp.swift` (`ShavApp`: `WindowGroup` + `Settings`, `AppDelegate`),
+  `ShavStore.swift`, `ShavBridge.swift`, `SocketClient.swift` (async Unix-сокет
+  по протоколу shavd), `Models.swift`, `MenuBarController.swift`
+  (`NSStatusItem` + `NSPopover`), `Notifications.swift`
+  (`UNUserNotificationCenter`, действия «Карантин», «Доверять», «Открыть
+  анатомию»), `QuarantineMeta.swift` (`URLResourceValues.quarantineProperties`,
+  `setxattr/removexattr`, sha256), `Format.swift` и 12 страниц в `Views/`:
+  Dashboard, Camera, Passport, Anatomy, Quarantine, Reaction, Engines, Plugins,
+  History, Settings, About, Trap.
+- Сборка: `xcodebuild -project shav-mac/app/SHAV.xcodeproj -scheme SHAV
+  -configuration Debug -destination 'platform=macOS,arch=x86_64' build` — успешно.
+- Проверено на Monterey: приложение запускается, сайдбар из 12 страниц и дашборд
+  видны на скриншоте; каждая из 12 стартовых страниц (`SHAV_START_PAGE`) держит
+  процесс живым (12/12); канал Unix-сокета проверен отдельным харнессом из тех
+  же Swift-файлов: ping ok, stats, скан EICAR через демон (2 находки), events,
+  history.
+- Найдено и исправлено: App Sandbox из шаблона Xcode давал `Operation not
+  permitted` на сокет демона — в `SHAV.entitlements` отключён
+  (`com.apple.security.app-sandbox=false`).
+- Ограничение (честно): PythonKit в проект не подключён (пакета нет) —
+  `ShavBridge` сообщает это в интерфейсе и работает через Unix-сокет; ветка
+  `#if canImport(PythonKit)` подготовлена. Визуальная проверка всех страниц
+  после разблокировки экрана не выполнялась (экран заблокировался).
+
+## M5 — бандл и установка одной командой (сделано)
+
+- `shav-mac/install.sh --all` — одна команда на чистом Monterey: CLI в `~/.local`,
+  сборка `SHAV.app` через `xcodebuild -configuration Release` (universal
+  x86_64+arm64, в `~/Applications` или `--app-dest DIR`, ad-hoc подпись
+  `codesign --sign -`), регистрация LaunchAgent `dev.shav.shavd`.
+  `--app` и `--launchd` — по отдельности.
+- Повторный запуск не дублирует задание launchd и не перезаписывает данные;
+  `--uninstall` снимает агент, удаляет CLI и приложение, данные сохраняет
+  (`--purge-data` — удаляет данные).
+- `shav-mac/tests/test_m5_install.sh` — 17 проверок, 0 провалов на Monterey 12.7.6
+  (изолированный HOME, метка `dev.shav.shavd.m5test`): установка, бандл,
+  ad-hoc подпись, архитектура, агент, идемпотентность, удаление.
+- Подпись локальная ad-hoc; публичный пакет и нотаризация не выполнялись.
+  Бандл universal (x86_64 arm64); хост проверен только x86_64.
 
 ## Не входит в этот этап
 
-M3 (launchd, XPC, FSEvents), M3.5 (строка меню, уведомления, карантинные
-метки), M4 (SwiftUI 12 страниц, PythonKit/Unix-сокет), M5 (Xcode-проект,
-бандл, установка одной командой). M6 (Endpoint Security/System Extension) не
+XPC и FSEvents (часть M3), M6 (Endpoint Security/System Extension) не
 планируется. См. #183–#187.
