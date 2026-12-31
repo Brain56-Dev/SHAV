@@ -1,0 +1,33 @@
+name: shav-sync
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверить фрагменты
+        run: |
+          cd .shav-sync
+          sha256sum -c manifest.txt
+      - name: Собрать payload и распаковать
+        run: |
+          cat .shav-sync/chunk-* > /tmp/payload.tar.xz
+          echo "$(cat .shav-sync/payload.sha256)  /tmp/payload.tar.xz" | sha256sum -c -
+          python3 -c "import lzma; open('/tmp/payload.tar','wb').write(lzma.open('/tmp/payload.tar.xz').read())"
+          mkdir -p /tmp/extract
+          tar -xf /tmp/payload.tar -C /tmp/extract
+          cp -a /tmp/extract/. .
+      - name: Закоммитить и запушить
+        run: |
+          rm -rf .shav-sync
+          rm -f .github/workflows/shav-sync.yml
+          git config user.name "shav-sync"
+          git config user.email "shav-sync@users.noreply.github.com"
+          git add -A
+          git commit -m "shav-mac: M3–M5 — launchd-агент, приложение SwiftUI (12 страниц), установка одной командой"
+          git push origin HEAD:main
